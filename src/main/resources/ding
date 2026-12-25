@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+
+cd "$(dirname "$0")"
+
+resolve_java() {
+    if [ -x "/usr/libexec/java_home" ]; then
+        local jdk21_home
+        jdk21_home="$(/usr/libexec/java_home -v 21 2>/dev/null)"
+        if [ -n "$jdk21_home" ] && [ -x "$jdk21_home/bin/java" ]; then
+            echo "$jdk21_home/bin/java"
+            return 0
+        fi
+    fi
+    if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+        echo "$JAVA_HOME/bin/java"
+        return 0
+    fi
+    command -v java
+}
+
+JAVA_BIN="$(resolve_java)"
+if [ -z "$JAVA_BIN" ] || [ ! -x "$JAVA_BIN" ]; then
+    echo "未找到可用的 Java 运行时" >&2
+    exit 1
+fi
+
+JAVA_VERSION_LINE="$("$JAVA_BIN" -version 2>&1 | head -n 1)"
+JAVA_OPTS=(
+    -Xmx512m
+    -Dfile.encoding=UTF-8
+    -Dconfig.dir=./
+    -XX:NativeMemoryTracking=summary
+)
+
+if [ "$(uname -s)" = "Darwin" ]; then
+    JAVA_OPTS+=(-Dapple.awt.application.name=钉钉消息)
+    if [[ "$JAVA_VERSION_LINE" == *\"1.8.* ]]; then
+        JAVA_OPTS+=(-Dcom.apple.mrj.application.apple.menu.about.name=钉钉消息)
+    else
+        JAVA_OPTS+=(
+            -Xdock:name=钉钉消息
+            -Dsun.java2d.metal=true
+            --add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED
+        )
+    fi
+fi
+
+nohup "$JAVA_BIN" "${JAVA_OPTS[@]}" -cp ./ding-mentions-jar-with-dependencies.jar idv.const_x.dws.mentions.MentionMonitor "$@" > /dev/null 2>> ./error.log < /dev/null &
+echo "MentionMonitor 已后台启动，PID: $! (Java: $JAVA_BIN)"
