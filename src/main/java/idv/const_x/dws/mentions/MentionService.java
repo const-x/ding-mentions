@@ -7,6 +7,8 @@ import idv.const_x.utils.DateUtils;
 import idv.const_x.utils.FifoCacheMap;
 import idv.const_x.utils.ActiveCacheMap;
 import idv.const_x.dws.mentions.push.MessagePushService;
+import idv.const_x.dws.mentions.wechat.WechatCloudFunctionClient;
+import idv.const_x.dws.mentions.wechat.WechatMessagePushSender;
 import org.apache.commons.collections4.CollectionUtils;
 
 import java.io.IOException;
@@ -48,6 +50,8 @@ public class MentionService {
     private final MessageFilter ignoreFilter;
     private final MessageFilter importantFilter;
     private final MessagePushService messagePushService;
+    private final WechatMessagePushSender wechatMessagePushSender;
+    private final WechatCloudFunctionClient wechatCloudFunctionClient;
     private final MentionSettingProxy.ConfigChangeListener configChangeListener;
     private Date lastQueryEnd;
     private String currentUserName;
@@ -62,7 +66,9 @@ public class MentionService {
         this.ignoreFilter = new MessageFilter(settingProxy, "ignores");
         this.importantFilter = new MessageFilter(settingProxy, "importent");
         ConsoleIOProxy console = ConsoleIOProxy.getInstance();
-        this.messagePushService = new MessagePushService(settingProxy, console, (message, label) -> {});
+        this.wechatCloudFunctionClient = new WechatCloudFunctionClient(settingProxy, console);
+        this.wechatMessagePushSender = new WechatMessagePushSender(settingProxy, console, wechatCloudFunctionClient);
+        this.messagePushService = new MessagePushService(settingProxy, console, wechatMessagePushSender);
         this.configChangeListener = (config, changedKeys, origin) -> {
             if (cli != null && changedKeys.contains(PROFILE_CONFIG_KEY)) {
                 cli.setProfile(config.getString(PROFILE_CONFIG_KEY));
@@ -72,6 +78,7 @@ public class MentionService {
     }
 
     public void init(ConsoleIOProxy console)  throws Exception {
+        wechatMessagePushSender.setConsole(console);
         JSONObject config = settingProxy.read();
         boolean changed = resolveExecutable(config);
         this.cli = new DwsCli(config.getString(EXECUTABLE_CONFIG_KEY));
@@ -758,6 +765,18 @@ public class MentionService {
         markReadExecutor.shutdownNow();
         messagePushService.close();
         if (cli != null) cli.close();
+    }
+
+    WechatCloudFunctionClient getWechatCloudFunctionClient() {
+        return wechatCloudFunctionClient;
+    }
+
+    public String resolveWechatOpenId(String code) throws Exception {
+        return wechatMessagePushSender.exchangeCodeForOpenId(code);
+    }
+
+    public String resolveWechatOpenId(String appId, String secret, String code) throws Exception {
+        return wechatMessagePushSender.exchangeCodeForOpenId(appId, secret, code);
     }
 
     private static class BoundedMentionMap<K, V> extends LinkedHashMap<K, V> {

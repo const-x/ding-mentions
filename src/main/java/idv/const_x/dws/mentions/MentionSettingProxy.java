@@ -26,10 +26,19 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class MentionSettingProxy extends RemoteConfigConsumer {
+    private static final String REMOTE_CONFIG_NAME_PREFIX = "mention-config";
     private static final String MESSAGE_PUSH_ENABLED = "message.push.enabled";
     public static final String IMPORTANT_SOUND_ENABLED = "important.sound.enabled";
     public static final String BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
     public static final String MCP_PORT_KEY = MentionMcpHttpServer.PORT_CONFIG_KEY;
+    public static final String OPEN_ID_KEY = "wechat.app.openId";
+    public static final String WECHAT_APP_ID_KEY = "wechat.app.id";
+    public static final String WECHAT_APP_SECRET_KEY = "wechat.app.secret";
+    public static final String WECHAT_ENV_ID_KEY = "wechat.app.envId";
+    public static final Set<String> REMOTE_SYNC_REQUIRED_KEYS = Collections.unmodifiableSet(
+            new LinkedHashSet<String>(Arrays.asList(
+                    WECHAT_APP_ID_KEY, WECHAT_APP_SECRET_KEY, WECHAT_ENV_ID_KEY, OPEN_ID_KEY
+            )));
     public static final Set<String> SYNC_KEYS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
             "importent", "ignores", "message.push.enabled", "unreadConversationNames",
             "atUserName", "quickSendPlans", "profile"
@@ -207,7 +216,11 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     }
 
     private static String remoteConfigName(JSONObject value) {
-        return null;
+        if (value == null) return null;
+        for (String key : REMOTE_SYNC_REQUIRED_KEYS) {
+            if (blank(value.getString(key))) return null;
+        }
+        return REMOTE_CONFIG_NAME_PREFIX + value.getString(OPEN_ID_KEY).trim();
     }
 
     private static JSONObject object(Object value) {

@@ -133,7 +133,13 @@ public class MentionFrame extends JFrame {
     private final List<FilterGroupEditor> importantEditors = new ArrayList<FilterGroupEditor>();
     private final JTextField lookback = new JTextField("60");
     private final JTextField pollingInterval = new JTextField("60");
-    private final JCheckBox messagePushEnabled = new JCheckBox("启用重要消息后台推送");
+    private final JTextField wechatAppId = new JTextField(120);
+    private final JTextField wechatAppSecret = new JTextField(120);
+    private final JTextField wechatOpenId = new JTextField(120);
+    private final JTextField wechatTemplateId = new JTextField(120);
+    private final JTextField wechatEnvId = new JTextField(120);
+    private final JButton resolveWechatOpenId = new JButton("获取 OpenID");
+    private final JCheckBox messagePushEnabled = new JCheckBox("启用微信消息推送");
     private final JCheckBox importantSoundEnabled = new JCheckBox("重要消息提示音");
     private final JCheckBox listenGroupMention = new JCheckBox("监听@我消息(建议仅轮询时间间隔较大时开启)");
     private final JCheckBox backgroundHookEnabled = new JCheckBox("是否开启后台mcp服务");
@@ -209,6 +215,7 @@ public class MentionFrame extends JFrame {
         this.service = service;
         this.settingProxy = settingProxy;
         this.settingChangeListener = this::onConfigChange;
+        resolveWechatOpenId.addActionListener(e -> resolveWechatOpenId());
         service.init(console);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -1214,6 +1221,16 @@ public class MentionFrame extends JFrame {
         panel.add(row);
     }
 
+    private void addOpenIdConfigField(JPanel panel) {
+        JPanel row = new JPanel(new BorderLayout(6, 4));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.add(new JLabel("接收用户openId"), BorderLayout.NORTH);
+        wechatOpenId.setPreferredSize(new Dimension(180, 28));
+        row.add(wechatOpenId, BorderLayout.CENTER);
+        row.add(resolveWechatOpenId, BorderLayout.EAST);
+        panel.add(row);
+    }
+
     private void showConfigurationDialog() {
         try {
             importantSoundEnabled.setSelected(settingProxy.isImportantSoundEnabled());
@@ -1304,13 +1321,56 @@ public class MentionFrame extends JFrame {
         addFilterField(basics, "@我判定名称（一行一项）", atUserNames);
         addFilterField(basics, "需拉取的免打扰会话(配置外的免打扰消息默认会被直接标记为已读并移除)", unreadConversationNames);
 
+        wechatAppId.setPreferredSize(new Dimension(180, 28));
+        wechatAppSecret.setPreferredSize(new Dimension(180, 28));
         pollingInterval.setPreferredSize(new Dimension(180, 28));
 
         messagePushEnabled.setAlignmentX(LEFT_ALIGNMENT);
         basics.add(messagePushEnabled);
+        addConfigField(basics, "小程序ID", wechatAppId);
+        addConfigField(basics, "小程序secret", wechatAppSecret);
+        addConfigField(basics, "消息模板id", wechatTemplateId);
+        addConfigField(basics, "微信云环境ID", wechatEnvId);
+        addOpenIdConfigField(basics);
 
         basics.add(new JPanel(new BorderLayout(0, 4)));
         return basics;
+    }
+
+    private void resolveWechatOpenId() {
+        String code = JOptionPane.showInputDialog(this, "请输入微信用户身份 code", "获取 OpenID", JOptionPane.QUESTION_MESSAGE);
+        if (code == null || code.trim().isEmpty()) return;
+        String appId = wechatAppId.getText().trim();
+        String secret = wechatAppSecret.getText().trim();
+        if (appId.isEmpty() && secret.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请先填写小程序 appId 和 secret", "配置不完整", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (appId.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请先填写小程序 appId", "配置不完整", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (secret.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请先填写小程序 secret", "配置不完整", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        resolveWechatOpenId.setEnabled(false);
+        status.setText("正在获取微信 OpenID");
+        refreshExecutor.submit(() -> {
+            try {
+                String openId = service.resolveWechatOpenId(appId, secret, code.trim());
+                SwingUtilities.invokeLater(() -> {
+                    wechatOpenId.setText(openId);
+                    status.setText("微信 OpenID 获取成功，请点击保存");
+                    resolveWechatOpenId.setEnabled(true);
+                });
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -> {
+                    wechatOpenId.setText("微信 OpenID 获取失败: " + e.getMessage());
+                    resolveWechatOpenId.setEnabled(true);
+                });
+            }
+        });
     }
 
     private JPanel filterGroupsPanel(List<FilterGroupEditor> editors, String title, boolean ignoreTab) {
@@ -2553,6 +2613,11 @@ public class MentionFrame extends JFrame {
             loadSynchronizedSettings(config);
             lookback.setText(configValue(config, "lookbackMinutes", "180"));
             pollingInterval.setText(configValue(config, "pollingIntervalSeconds", "60"));
+            wechatAppId.setText(configValue(config, "wechat.app.id", ""));
+            wechatAppSecret.setText(configValue(config, "wechat.app.secret", ""));
+            wechatOpenId.setText(configValue(config, "wechat.app.openId", ""));
+            wechatTemplateId.setText(configValue(config, "wechat.app.templateId", ""));
+            wechatEnvId.setText(configValue(config, "wechat.app.envId", ""));
             listenGroupMention.setSelected(config.getBooleanValue("listenGroupMention"));
             backgroundHookEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.BACKGROUND_HOOK_ENABLED));
             mcpPort.setText(configValue(config, MentionSettingProxy.MCP_PORT_KEY,
@@ -2653,6 +2718,11 @@ public class MentionFrame extends JFrame {
         config.put("importent", groupValues(importantEditors));
         config.put("lookbackMinutes", lookback.getText());
         config.put("pollingIntervalSeconds", pollingInterval.getText());
+        config.put("wechat.app.id", wechatAppId.getText().trim());
+        config.put("wechat.app.secret", wechatAppSecret.getText().trim());
+        config.put("wechat.app.openId", wechatOpenId.getText().trim());
+        config.put("wechat.app.templateId", wechatTemplateId.getText().trim());
+        config.put("wechat.app.envId", wechatEnvId.getText().trim());
         config.put("message.push.enabled", messagePushEnabled.isSelected());
         config.put(MentionSettingProxy.IMPORTANT_SOUND_ENABLED, importantSoundEnabled.isSelected());
         config.put("atUserName", filterValues(atUserNames.getText()));

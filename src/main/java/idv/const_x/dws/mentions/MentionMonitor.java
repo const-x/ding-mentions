@@ -1,7 +1,9 @@
 package idv.const_x.dws.mentions;
 
 import idv.const_x.console.io.ConsoleIOProxy;
+import idv.const_x.dws.mentions.config.MentionConfigSyncer;
 import idv.const_x.dws.mentions.mcp.MentionMcpHttpServer;
+import idv.const_x.dws.mentions.wechat.WechatRemoteConfigClient;
 
 import javax.imageio.ImageIO;
 import javax.swing.JOptionPane;
@@ -17,6 +19,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 
 import static java.nio.file.StandardOpenOption.CREATE;
 import static java.nio.file.StandardOpenOption.WRITE;
@@ -46,6 +49,26 @@ public class MentionMonitor {
                 SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null, "初始化 dws 失败: " + e.getMessage(), "无法启动", JOptionPane.ERROR_MESSAGE));
                 return;
             }
+            final MentionConfigSyncer configSyncProxy = new MentionConfigSyncer(
+                    new WechatRemoteConfigClient(service.getWechatCloudFunctionClient()),
+                    ConsoleIOProxy.getInstance(),
+                    remoteConfigPollingIntervalSeconds());
+            final MentionSettingProxy.ConfigChangeListener remoteConfigBindingListener =
+                    (config, changedKeys, origin) -> {
+                        if (Collections.disjoint(changedKeys, MentionSettingProxy.REMOTE_SYNC_REQUIRED_KEYS)) return;
+                        try {
+                            configSyncProxy.rebind(settingProxy, settingProxy.getRemoteConfigName());
+                        } catch (IOException e) {
+                            ConsoleIOProxy.getInstance().warning("远程配置重新绑定失败: " + e.getMessage());
+                        }
+                    };
+            settingProxy.addConfigChangeListener(remoteConfigBindingListener);
+            configSyncProxy.start();
+            try {
+                configSyncProxy.rebind(settingProxy, settingProxy.getRemoteConfigName());
+            } catch (IOException e) {
+                ConsoleIOProxy.getInstance().warning("远程配置注册失败: " + e.getMessage());
+            }
             final MentionMcpHttpServer mcpServer = new MentionMcpHttpServer(
                     service, settingProxy, ConsoleIOProxy.getInstance(),
                     frame::syncMessagesFromService, frame::syncConfigFromService);
@@ -74,7 +97,9 @@ public class MentionMonitor {
             }
             frame.addWindowListener(new WindowAdapter() {
                 @Override public void windowClosed(WindowEvent event) {
+                    settingProxy.removeConfigChangeListener(remoteConfigBindingListener);
                     settingProxy.removeConfigChangeListener(backgroundHookListener);
+                    configSyncProxy.close();
                     mcpServer.close();
                     releaseInstanceLock();
                 }
@@ -100,6 +125,15 @@ public class MentionMonitor {
             }
         } catch (IOException | ReflectiveOperationException | SecurityException | UnsupportedOperationException ignored) {
             // Dock icon setup is best-effort (JDK 8 uses AppAppearance's com.apple.eawt fallback).
+        }
+    }
+
+    private static long remoteConfigPollingIntervalSeconds() {
+        String configured = System.getProperty("mention.config.polling.seconds", "60");
+        try {
+            return Math.max(1L, Long.parseLong(configured));
+        } catch (NumberFormatException ignored) {
+            return 60L;
         }
     }
 
