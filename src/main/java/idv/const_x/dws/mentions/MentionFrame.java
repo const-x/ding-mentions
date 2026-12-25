@@ -1325,7 +1325,7 @@ public class MentionFrame extends JFrame {
         list.setToolTipText("按列表顺序自上而下优先匹配，拖拽规则可调整执行优先级");
         list.setCellRenderer((javax.swing.ListCellRenderer<? super FilterGroupEditor>) (list1, value, index, isSelected, cellHasFocus) -> {
             String prefix = index >= 0 ? (index + 1) + ". " : "";
-            JLabel label = new JLabel(prefix + value.displayName() + (ignoreTab && value.directMarkRead ? "（直接已读）" : ""));
+            JLabel label = new JLabel(prefix + value.displayName() + (ignoreTab && value.directMarkRead ? "（直接移除）" : ""));
             label.setOpaque(true);
             label.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
             if (isSelected) {
@@ -3357,7 +3357,7 @@ public class MentionFrame extends JFrame {
     private final class FilterGroupEditorForm {
         private final boolean ignoreTab;
         private final JTextField name = new JTextField();
-        private final JCheckBox directMarkRead = new JCheckBox("是否直接已读");
+        private final JCheckBox directMarkRead = new JCheckBox("是否直接移除");
         private final JComboBox<String> atConditionRelation = conditionRelationComboBox(MessageFilterGroup.AT_CONDITION_OR);
         private final JComboBox<Boolean> atMe = mentionConditionComboBox();
         private final JComboBox<Boolean> singleChat = mentionConditionComboBox();
