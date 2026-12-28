@@ -12,13 +12,17 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-final class DwsJson {
+public final class DwsJson {
     private DwsJson() { }
 
-    static JSONArray items(JSONObject root) {
+    public static JSONArray items(JSONObject root) {
         Object value = root.get("items");
         if (value instanceof JSONArray) return (JSONArray) value;
         value = root.get("messages");
+        if (value instanceof JSONArray) return (JSONArray) value;
+        value = root.get("groups");
+        if (value instanceof JSONArray) return (JSONArray) value;
+        value = root.get("chats");
         if (value instanceof JSONArray) return (JSONArray) value;
         value = root.get("result");
         if (value instanceof JSONArray) return (JSONArray) value;
@@ -117,16 +121,16 @@ final class DwsJson {
         }
     }
 
-    static final class UnreadConversation {
-        final String id;
-        final String name;
-        final Boolean singleChat;
-        final Long lastMsgCreateAt;
+    public static final class UnreadConversation {
+        public final String id;
+        public final String name;
+        public final Boolean singleChat;
+        public final Long lastMsgCreateAt;
         Integer unreadPoint;
         Integer notificationOff;
 
-        UnreadConversation(String id, String name, Boolean singleChat, Integer unreadPoint, Integer notificationOff,
-                           Long lastMsgCreateAt) {
+        public UnreadConversation(String id, String name, Boolean singleChat, Integer unreadPoint, Integer notificationOff,
+                                  Long lastMsgCreateAt) {
             this.id = id;
             this.name = name;
             this.singleChat = singleChat;
@@ -147,7 +151,7 @@ final class DwsJson {
         }
     }
 
-    static MentionMessage message(JSONObject json) {
+    public static MentionMessage message(JSONObject json) {
         String id = messageId(json);
         String conversation = first(json, "openConversationId", "conversationId", "openConversationID", "conversation_id");
         String conversationName = first(json, "conversationName", "groupName", "chatName", "title");
@@ -203,7 +207,7 @@ final class DwsJson {
         return message;
     }
 
-    static String messageId(JSONObject json) {
+    public static String messageId(JSONObject json) {
         return first(json, "openMessageId", "openMsgId", "messageId", "msgId", "id");
     }
 

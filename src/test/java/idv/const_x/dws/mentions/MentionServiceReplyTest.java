@@ -265,7 +265,7 @@ public class MentionServiceReplyTest {
         }
 
         @Override
-        JSONArray searchGroups(ConsoleIOProxy console, String query) {
+        protected JSONArray searchGroups(ConsoleIOProxy console, String query) {
             calls.add("searchGroups:" + query);
             return groupResults;
         }

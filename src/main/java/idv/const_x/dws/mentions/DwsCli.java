@@ -37,7 +37,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-class DwsCli {
+public class DwsCli {
     private static final long COMMAND_TIMEOUT_SECONDS = 10L;
     private static final long PROCESS_TERMINATION_WAIT_SECONDS = 2L;
     private final String executable;
@@ -49,7 +49,7 @@ class DwsCli {
     private SimpleDateFormat listFormatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
 
-    DwsCli(String executable) {
+    protected DwsCli(String executable) {
         this.executable = resolveExecutable(executable);
     }
 
@@ -116,7 +116,7 @@ class DwsCli {
         return root;
     }
 
-    JSONObject searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
+    protected JSONObject searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
                                           Date listEnd, int limit) throws Exception {
         List<Object> args = new ArrayList<Object>();
         args.add("chat"); args.add("message"); args.add("list");
@@ -216,7 +216,7 @@ class DwsCli {
         all.add(message);
     }
 
-    Map<String, DwsJson.UnreadConversation> unreadConversations(ConsoleIOProxy console) throws Exception {
+    protected Map<String, DwsJson.UnreadConversation> unreadConversations(ConsoleIOProxy console) throws Exception {
         List<Object> args = new ArrayList<Object>();
         args.add("chat"); args.add("message"); args.add("list-unread-conversations");
         //args.add("--exclude-muted"); args.add("true");
@@ -310,7 +310,7 @@ class DwsCli {
         execute(console, args);
     }
 
-    JSONArray searchGroups(ConsoleIOProxy console, String query) throws Exception {
+    protected JSONArray searchGroups(ConsoleIOProxy console, String query) throws Exception {
         if (blank(query)) {
             throw new IllegalArgumentException("群聊搜索关键词不能为空");
         }
@@ -330,8 +330,8 @@ class DwsCli {
         return DwsJson.items(execute(console, args));
     }
 
-    void sendText(ConsoleIOProxy console, boolean group, String target, List<String> atOpenDingTalkIds,
-                  String text) throws Exception {
+    protected void sendText(ConsoleIOProxy console, boolean group, String target, List<String> atOpenDingTalkIds,
+                            String text) throws Exception {
         sendText(console, group, target, false, atOpenDingTalkIds, text, null);
     }
 

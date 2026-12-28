@@ -183,7 +183,7 @@ public class MentionServiceReadSyncTest {
         }
 
         @Override
-        Map<String, DwsJson.UnreadConversation> unreadConversations(ConsoleIOProxy console) {
+        protected Map<String, DwsJson.UnreadConversation> unreadConversations(ConsoleIOProxy console) {
             return new LinkedHashMap<String, DwsJson.UnreadConversation>(unreadConversations);
         }
 
@@ -197,8 +197,8 @@ public class MentionServiceReadSyncTest {
         }
 
         @Override
-        JSONObject searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
-                                              Date listEnd, int limit) {
+        protected JSONObject searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
+                                                        Date listEnd, int limit) {
             JSONObject root = new JSONObject();
             root.put("items", new JSONArray());
             return root;
