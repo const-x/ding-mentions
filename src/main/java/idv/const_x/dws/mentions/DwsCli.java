@@ -57,6 +57,10 @@ class DwsCli {
         this.profile = profile;
     }
 
+    public String getProfile() {
+        return profile;
+    }
+
     JSONObject listUnreadConversationMessages(ConsoleIOProxy console, List<DwsJson.UnreadConversation> conversations,
                                                     Date listStart, Date listEnd,boolean lookback) throws Exception {
         JSONArray all = new JSONArray();
@@ -306,15 +310,55 @@ class DwsCli {
         execute(console, args);
     }
 
+    JSONArray searchGroups(ConsoleIOProxy console, String query) throws Exception {
+        if (blank(query)) {
+            throw new IllegalArgumentException("群聊搜索关键词不能为空");
+        }
+        List<Object> args = new ArrayList<Object>();
+        args.add("chat"); args.add("search");
+        args.add("--query"); args.add(query.trim());
+        return DwsJson.items(execute(console, args));
+    }
+
+    JSONArray searchUsers(ConsoleIOProxy console, String query) throws Exception {
+        if (blank(query)) {
+            throw new IllegalArgumentException("人员搜索关键词不能为空");
+        }
+        List<Object> args = new ArrayList<Object>();
+        args.add("contact"); args.add("user"); args.add("search");
+        args.add("--query"); args.add(query.trim());
+        return DwsJson.items(execute(console, args));
+    }
+
     void sendText(ConsoleIOProxy console, boolean group, String target, List<String> atOpenDingTalkIds,
                   String text) throws Exception {
+        sendText(console, group, target, false, atOpenDingTalkIds, text, null);
+    }
+
+    void sendText(ConsoleIOProxy console, boolean group, String target, boolean useUserId,
+                  List<String> atOpenDingTalkIds, String text, String title) throws Exception {
+        if (blank(target)) {
+            throw new IllegalArgumentException("target must not be blank");
+        }
+        if (blank(text)) {
+            throw new IllegalArgumentException("text must not be blank");
+        }
         List<Object> args = new ArrayList<Object>();
         args.add("chat"); args.add("message"); args.add("send");
-        args.add(group ? "--group" : "--open-dingtalk-id"); args.add(target);
+        if (group) {
+            args.add("--group");
+        } else {
+            args.add(useUserId ? "--user" : "--open-dingtalk-id");
+        }
+        args.add(target);
         String message = applyGroupMentions(args, group, atOpenDingTalkIds, text);
         args.add("--content");
         args.add(message);
-        
+        if (!blank(title)) {
+            args.add("--title");
+            args.add(title.trim());
+        }
+
         execute(console, args);
     }
 

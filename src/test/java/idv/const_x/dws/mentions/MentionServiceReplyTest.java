@@ -1,5 +1,7 @@
 package idv.const_x.dws.mentions;
 
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
 import idv.const_x.console.io.ConsoleIOProxy;
 import org.junit.After;
 import org.junit.Before;
@@ -168,11 +170,121 @@ public class MentionServiceReplyTest {
                 Collections.<File>emptyList(), Collections.<File>emptySet(), e -> {});
     }
 
+    @Test
+    public void sendMessageToGroupWithMentionAndCacheReuse() throws Exception {
+        RecordingCli cli = new RecordingCli();
+        JSONObject group = new JSONObject();
+        group.put("openConversationId", "cid-group-1");
+        group.put("title", "研发群");
+        cli.groupResults.add(group);
+
+        JSONObject user = new JSONObject();
+        user.put("openDingTalkId", "odt-1");
+        user.put("userId", "uid-1");
+        user.put("name", "张三");
+        cli.userResults.add(user);
+
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        settingProxy.read();
+        service = new MentionService(settingProxy, cli);
+
+        MentionService.SendMessageResult first = service.sendMessageToTarget(
+                ConsoleIOProxy.getInstance(), "## 进度\n请确认", "研发群", "张三", "发布通知");
+        assertTrue(first.groupMode);
+        assertEquals("cid-group-1", first.conversationId);
+        assertEquals("odt-1", first.openDingTalkId);
+
+        File cacheFile = new File(settingProxy.getConfigDirectory(), DwsTargetCache.CACHE_FILE_NAME);
+        assertTrue(cacheFile.isFile());
+
+        MentionService.SendMessageResult second = service.sendMessageToTarget(
+                ConsoleIOProxy.getInstance(), "二次通知", "研发群", "张三", "");
+        assertEquals("cid-group-1", second.conversationId);
+
+        assertEquals(Arrays.asList(
+                "searchGroups:研发群",
+                "searchUsers:张三",
+                "sendText:true:cid-group-1:false:[odt-1]:## 进度\n请确认:发布通知",
+                "sendText:true:cid-group-1:false:[odt-1]:二次通知:"
+        ), cli.calls);
+    }
+
+    @Test
+    public void sendMessageDirectRefreshesStaleCacheOnSendFailure() throws Exception {
+        RecordingCli cli = new RecordingCli();
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        settingProxy.read();
+        DwsTargetCache cache = new DwsTargetCache(settingProxy.getConfigDirectory());
+        cache.putUser("", "李四", new DwsTargetCache.CachedUser("odt-stale", "uid-stale", "李四", "", "", 1L));
+
+        JSONObject freshUser = new JSONObject();
+        freshUser.put("openDingTalkId", "odt-fresh");
+        freshUser.put("userId", "uid-fresh");
+        freshUser.put("name", "李四");
+        cli.userResults.add(freshUser);
+        cli.failTargetOnce = "odt-stale";
+
+        service = new MentionService(settingProxy, cli);
+        MentionService.SendMessageResult result = service.sendMessageToTarget(
+                ConsoleIOProxy.getInstance(), "私聊消息", "", "李四", "提醒");
+        assertFalse(result.groupMode);
+        assertEquals("odt-fresh", result.openDingTalkId);
+        assertEquals(Arrays.asList(
+                "sendText:false:odt-stale:false:[]:私聊消息:提醒",
+                "searchUsers:李四",
+                "sendText:false:odt-fresh:false:[]:私聊消息:提醒"
+        ), cli.calls);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void sendMessageRejectsAmbiguousGroupCandidates() throws Exception {
+        RecordingCli cli = new RecordingCli();
+        JSONObject g1 = new JSONObject();
+        g1.put("openConversationId", "cid-1");
+        g1.put("title", "研发一组");
+        JSONObject g2 = new JSONObject();
+        g2.put("openConversationId", "cid-2");
+        g2.put("title", "研发二组");
+        cli.groupResults.add(g1);
+        cli.groupResults.add(g2);
+
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        settingProxy.read();
+        service = new MentionService(settingProxy, cli);
+        service.sendMessageToTarget(ConsoleIOProxy.getInstance(), "hello", "研发", "", "");
+    }
+
     private static class RecordingCli extends DwsCli {
         final List<String> calls = new ArrayList<String>();
+        final JSONArray groupResults = new JSONArray();
+        final JSONArray userResults = new JSONArray();
+        String failTargetOnce;
 
         RecordingCli() {
             super("dws");
+        }
+
+        @Override
+        JSONArray searchGroups(ConsoleIOProxy console, String query) {
+            calls.add("searchGroups:" + query);
+            return groupResults;
+        }
+
+        @Override
+        JSONArray searchUsers(ConsoleIOProxy console, String query) {
+            calls.add("searchUsers:" + query);
+            return userResults;
+        }
+
+        @Override
+        void sendText(ConsoleIOProxy console, boolean group, String target, boolean useUserId,
+                      List<String> atOpenDingTalkIds, String text, String title) throws Exception {
+            calls.add("sendText:" + group + ":" + target + ":" + useUserId + ":"
+                    + atOpenDingTalkIds + ":" + text + ":" + (title == null ? "" : title));
+            if (target.equals(failTargetOnce)) {
+                failTargetOnce = null;
+                throw new RuntimeException("stale target");
+            }
         }
 
         @Override
