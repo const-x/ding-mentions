@@ -31,6 +31,11 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     public static final String IMPORTANT_SOUND_ENABLED = "important.sound.enabled";
     public static final String BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
     public static final String MCP_PORT_KEY = MentionMcpHttpServer.PORT_CONFIG_KEY;
+    public static final String PERSONAL_ASSISTANT_KEY = "personalAssistant";
+    public static final String PERSONAL_ASSISTANT_ENABLED_KEY = "enabled";
+    public static final String PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY = "conversationName";
+    public static final String PERSONAL_ASSISTANT_BOT_NAME_KEY = "botName";
+
     public static final String OPEN_ID_KEY = "wechat.app.openId";
     public static final String WECHAT_APP_ID_KEY = "wechat.app.id";
     public static final String WECHAT_APP_SECRET_KEY = "wechat.app.secret";
@@ -41,7 +46,8 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
             )));
     public static final Set<String> SYNC_KEYS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
             "importent", "ignores", "message.push.enabled", "unreadConversationNames",
-            "atUserName", "quickSendPlans", "profile"
+            "atUserName", "quickSendPlans", "profile",
+            "pollingIntervalSeconds", BACKGROUND_HOOK_ENABLED, MCP_PORT_KEY, PERSONAL_ASSISTANT_KEY
     )));
 
     public enum ChangeOrigin { LOCAL, REMOTE, INTERNAL }
@@ -84,6 +90,26 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     public int getMcpPort() throws IOException {
         Integer value = read().getInteger(MCP_PORT_KEY);
         return value == null ? MentionMcpHttpServer.DEFAULT_PORT : value;
+    }
+
+    public boolean isPersonalAssistantEnabled() throws IOException {
+        JSONObject section = read().getJSONObject(PERSONAL_ASSISTANT_KEY);
+        return section != null && section.getBooleanValue(PERSONAL_ASSISTANT_ENABLED_KEY);
+    }
+
+    public String getPersonalAssistantConversationName() throws IOException {
+        return getPersonalAssistantValue(PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY);
+    }
+
+    public String getPersonalAssistantBotName() throws IOException {
+        return getPersonalAssistantValue(PERSONAL_ASSISTANT_BOT_NAME_KEY);
+    }
+
+    private String getPersonalAssistantValue(String key) throws IOException {
+        JSONObject section = read().getJSONObject(PERSONAL_ASSISTANT_KEY);
+        if (section == null) return "";
+        String value = section.getString(key);
+        return value == null ? "" : value.trim();
     }
 
     public synchronized List<String> getUnreadConversationNames() {
@@ -362,5 +388,9 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
 
     public String getConfigPath() {
         return configFile.getAbsolutePath();
+    }
+
+    File getConfigDirectory() {
+        return configFile.getParentFile();
     }
 }

@@ -6,6 +6,8 @@ import idv.const_x.console.io.ConsoleIOProxy;
 import idv.const_x.utils.DateUtils;
 import idv.const_x.utils.FifoCacheMap;
 import idv.const_x.utils.ActiveCacheMap;
+import idv.const_x.dws.mentions.assist.IAssistantMessageHandler;
+import idv.const_x.dws.mentions.assist.PersonalAssistantService;
 import idv.const_x.dws.mentions.push.MessagePushService;
 import idv.const_x.dws.mentions.wechat.WechatCloudFunctionClient;
 import idv.const_x.dws.mentions.wechat.WechatMessagePushSender;
@@ -53,6 +55,7 @@ public class MentionService {
     private final MessagePushService messagePushService;
     private final WechatMessagePushSender wechatMessagePushSender;
     private final WechatCloudFunctionClient wechatCloudFunctionClient;
+    private final PersonalAssistantService personalAssistantService;
     private final MentionSettingProxy.ConfigChangeListener configChangeListener;
     private Date lastQueryEnd;
     private String currentUserName;
@@ -61,7 +64,7 @@ public class MentionService {
         this(settingProxy, null);
     }
 
-    MentionService(MentionSettingProxy settingProxy, DwsCli cli){
+    public MentionService(MentionSettingProxy settingProxy, DwsCli cli){
         this.settingProxy = settingProxy;
         this.targetCache = new DwsTargetCache(settingProxy.getConfigDirectory());
         this.cli = cli;
@@ -71,10 +74,12 @@ public class MentionService {
         this.wechatCloudFunctionClient = new WechatCloudFunctionClient(settingProxy, console);
         this.wechatMessagePushSender = new WechatMessagePushSender(settingProxy, console, wechatCloudFunctionClient);
         this.messagePushService = new MessagePushService(settingProxy, console, wechatMessagePushSender);
+        this.personalAssistantService = new PersonalAssistantService(this, settingProxy);
         this.configChangeListener = (config, changedKeys, origin) -> {
             if (cli != null && changedKeys.contains(PROFILE_CONFIG_KEY)) {
                 cli.setProfile(config.getString(PROFILE_CONFIG_KEY));
             }
+            personalAssistantService.onConfigChanged(changedKeys);
         };
         settingProxy.addConfigChangeListener(configChangeListener);
     }
@@ -90,6 +95,7 @@ public class MentionService {
         if (changed) {
             settingProxy.write(config);
         }
+        startPersonalAssistantPolling(console);
     }
 
     private boolean resolveExecutable(JSONObject config) throws IOException {
@@ -289,6 +295,57 @@ public class MentionService {
         }
     }
 
+
+    public PersonalAssistantService getPersonalAssistantService() {
+        return personalAssistantService;
+    }
+
+    public boolean isCliReady() {
+        return cli != null;
+    }
+
+    public DwsJson.UnreadConversation resolveAssistantGroup(ConsoleIOProxy console, String conversationName)
+            throws Exception {
+        if (conversationName.startsWith("cid")) {
+            return new DwsJson.UnreadConversation(conversationName, conversationName, Boolean.FALSE, null, null, null);
+        }
+        ResolvedGroup resolved = resolveGroup(console, resolveCurrentProfile(), conversationName, false);
+        String groupTitle = isBlank(resolved.name) ? conversationName : resolved.name;
+        return new DwsJson.UnreadConversation(resolved.conversationId, groupTitle, Boolean.FALSE, null, null, null);
+    }
+
+    public JSONArray searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
+                                              Date listEnd, int limit) throws Exception {
+        if (cli == null) {
+            return new JSONArray();
+        }
+        JSONObject root = cli.searchConversationMessages(console, conversation, listEnd, limit);
+        return DwsJson.items(root);
+    }
+
+    public void registerMessageHandler(IAssistantMessageHandler handler) {
+        personalAssistantService.registerHandler(handler);
+    }
+
+    public void unregisterMessageHandler(IAssistantMessageHandler handler) {
+        personalAssistantService.unregisterHandler(handler);
+    }
+
+    public void startPersonalAssistantPolling(final ConsoleIOProxy console) {
+        personalAssistantService.startPolling(console);
+    }
+
+    public void stopPersonalAssistantPolling() {
+        personalAssistantService.stopPolling();
+    }
+
+    public boolean isPersonalAssistantPollingRunning() {
+        return personalAssistantService.isPollingRunning();
+    }
+
+    public void pollPersonalAssistantMessages(ConsoleIOProxy console) {
+        personalAssistantService.pollMessages(console);
+    }
 
     private synchronized boolean hasDisplayedUnreadDingMessage() {
         return containsUnreadDing(unReads.values()) || containsUnreadDing(ignores.values());
@@ -1039,6 +1096,7 @@ public class MentionService {
 
     public void close() {
         settingProxy.removeConfigChangeListener(configChangeListener);
+        personalAssistantService.close();
         markReadExecutor.shutdownNow();
         messagePushService.close();
         if (cli != null) cli.close();

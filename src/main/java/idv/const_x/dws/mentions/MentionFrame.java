@@ -35,6 +35,7 @@ import javax.swing.JTextPane;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
+import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
 import javax.swing.UIManager;
@@ -144,6 +145,9 @@ public class MentionFrame extends JFrame {
     private final JCheckBox listenGroupMention = new JCheckBox("监听@我消息(建议仅轮询时间间隔较大时开启)");
     private final JCheckBox backgroundHookEnabled = new JCheckBox("是否开启后台mcp服务");
     private final JTextField mcpPort = new JTextField(String.valueOf(MentionMcpHttpServer.DEFAULT_PORT));
+    private final JCheckBox personalAssistantEnabled = new JCheckBox("是否启动个人助理");
+    private final JTextField personalAssistantConversationName = new JTextField(120);
+    private final JTextField personalAssistantBotName = new JTextField(120);
     private final JLabel status = new JLabel("未启动");
     private final JButton start = new JButton("开始轮询");
     private final JButton refresh = new JButton("立即刷新");
@@ -1212,25 +1216,6 @@ public class MentionFrame extends JFrame {
         panel.add(row);
     }
 
-    private void addConfigField(JPanel panel, String label, JTextField field) {
-        JPanel row = new JPanel(new BorderLayout(0, 4));
-        row.setAlignmentX(LEFT_ALIGNMENT);
-        row.add(new JLabel(label), BorderLayout.NORTH);
-        field.setPreferredSize(new Dimension(700, 28));
-        row.add(field, BorderLayout.CENTER);
-        panel.add(row);
-    }
-
-    private void addOpenIdConfigField(JPanel panel) {
-        JPanel row = new JPanel(new BorderLayout(6, 4));
-        row.setAlignmentX(LEFT_ALIGNMENT);
-        row.add(new JLabel("接收用户openId"), BorderLayout.NORTH);
-        wechatOpenId.setPreferredSize(new Dimension(180, 28));
-        row.add(wechatOpenId, BorderLayout.CENTER);
-        row.add(resolveWechatOpenId, BorderLayout.EAST);
-        panel.add(row);
-    }
-
     private void showConfigurationDialog() {
         try {
             importantSoundEnabled.setSelected(settingProxy.isImportantSoundEnabled());
@@ -1298,43 +1283,183 @@ public class MentionFrame extends JFrame {
     }
 
     private JPanel basicsPanel() {
-        JPanel basics = new JPanel();
-        basics.setLayout(new BoxLayout(basics, BoxLayout.Y_AXIS));
-        JPanel timing = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        timing.setAlignmentX(LEFT_ALIGNMENT);
-        lookback.setPreferredSize(new Dimension(90, 28));
-        pollingInterval.setPreferredSize(new Dimension(90, 28));
-        timing.add(new JLabel("首次开启回溯(分钟 超10分支仅单聊)"));
-        timing.add(lookback);
-        timing.add(new JLabel("轮询间隔（秒）"));
-        timing.add(pollingInterval);
-        basics.add(timing);
-        listenGroupMention.setAlignmentX(LEFT_ALIGNMENT);
-        basics.add(listenGroupMention);
-        JPanel hookRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        hookRow.setAlignmentX(LEFT_ALIGNMENT);
-        mcpPort.setPreferredSize(new Dimension(90, 28));
+        JPanel content = new ScrollableWidthPanel(new GridBagLayout());
+        content.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        GridBagConstraints groupConstraints = new GridBagConstraints();
+        groupConstraints.gridx = 0;
+        groupConstraints.gridy = 0;
+        groupConstraints.weightx = 1.0;
+        groupConstraints.fill = GridBagConstraints.HORIZONTAL;
+        groupConstraints.anchor = GridBagConstraints.NORTHWEST;
+        groupConstraints.insets = new Insets(0, 0, 10, 0);
+
+        content.add(buildPollingAndListenGroup(), groupConstraints);
+
+        groupConstraints.gridy++;
+        content.add(buildBackgroundHookGroup(), groupConstraints);
+
+        groupConstraints.gridy++;
+        content.add(buildPersonalAssistantGroup(), groupConstraints);
+
+        groupConstraints.gridy++;
+        groupConstraints.insets = new Insets(0, 0, 0, 0);
+
+        GridBagConstraints spacer = new GridBagConstraints();
+        spacer.gridx = 0;
+        spacer.gridy = groupConstraints.gridy + 1;
+        spacer.weightx = 1.0;
+        spacer.weighty = 1.0;
+        spacer.fill = GridBagConstraints.BOTH;
+        content.add(new JPanel(), spacer);
+
+        JScrollPane scrollPane = new JScrollPane(content);
+        scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.add(scrollPane, BorderLayout.CENTER);
+        return wrapper;
+    }
+
+    private JPanel buildPollingAndListenGroup() {
+        JPanel group = createSettingsGroupPanel("消息监听与轮询");
+        int row = 0;
+
+        JPanel timingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        timingRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 2, 0));
+        Dimension numberFieldSize = new Dimension(90, 28);
+        lookback.setPreferredSize(numberFieldSize);
+        lookback.setMinimumSize(numberFieldSize);
+        pollingInterval.setPreferredSize(numberFieldSize);
+        pollingInterval.setMinimumSize(numberFieldSize);
+        JLabel lookbackLabel = new JLabel("首次开启回溯（分钟）");
+        lookbackLabel.setToolTipText("超10分钟仅拉取单聊消息");
+        lookback.setToolTipText("超10分钟仅拉取单聊消息");
+        timingRow.add(lookbackLabel);
+        timingRow.add(lookback);
+        timingRow.add(new JLabel("轮询间隔（秒）"));
+        timingRow.add(pollingInterval);
+        addGroupFullRow(group, row++, timingRow);
+
+        addGroupFullRow(group, row++, listenGroupMention);
+        addGroupTextAreaRow(group, row++, "@我判定名称（一行一项）", atUserNames, 68);
+        addGroupTextAreaRow(group, row, "需拉取的免打扰会话（配置外的免打扰消息默认会被直接标记为已读并移除）", unreadConversationNames, 68);
+        return group;
+    }
+
+    private JPanel buildBackgroundHookGroup() {
+        JPanel group = createSettingsGroupPanel("后台服务与 MCP");
+        JPanel hookRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        Dimension portFieldSize = new Dimension(90, 28);
+        mcpPort.setPreferredSize(portFieldSize);
+        mcpPort.setMinimumSize(portFieldSize);
         hookRow.add(backgroundHookEnabled);
         hookRow.add(new JLabel("MCP 端口"));
         hookRow.add(mcpPort);
-        basics.add(hookRow);
-        addFilterField(basics, "@我判定名称（一行一项）", atUserNames);
-        addFilterField(basics, "需拉取的免打扰会话(配置外的免打扰消息默认会被直接标记为已读并移除)", unreadConversationNames);
+        addGroupFullRow(group, 0, hookRow);
+        return group;
+    }
 
-        wechatAppId.setPreferredSize(new Dimension(180, 28));
-        wechatAppSecret.setPreferredSize(new Dimension(180, 28));
-        pollingInterval.setPreferredSize(new Dimension(180, 28));
+    private JPanel buildPersonalAssistantGroup() {
+        JPanel group = createSettingsGroupPanel("个人助理(监听指令消息并执行相应的处理)");
+        int row = 0;
+        addGroupFullRow(group, row++, personalAssistantEnabled);
+        addGroupFormRow(group, row++, "个人助理监听群聊", personalAssistantConversationName);
+        addGroupFormRow(group, row, "个人助理机器人名称", personalAssistantBotName);
+        return group;
+    }
 
-        messagePushEnabled.setAlignmentX(LEFT_ALIGNMENT);
-        basics.add(messagePushEnabled);
-        addConfigField(basics, "小程序ID", wechatAppId);
-        addConfigField(basics, "小程序secret", wechatAppSecret);
-        addConfigField(basics, "消息模板id", wechatTemplateId);
-        addConfigField(basics, "微信云环境ID", wechatEnvId);
-        addOpenIdConfigField(basics);
 
-        basics.add(new JPanel(new BorderLayout(0, 4)));
-        return basics;
+    private JPanel createSettingsGroupPanel(String title) {
+        JPanel group = new JPanel(new GridBagLayout());
+        group.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder(title),
+                BorderFactory.createEmptyBorder(6, 12, 10, 12)));
+        return group;
+    }
+
+    private void addGroupFullRow(JPanel group, int row, Component component) {
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.gridwidth = 2;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.insets = new Insets(4, 0, 4, 0);
+        group.add(component, gbc);
+    }
+
+    private void addGroupFormRow(JPanel group, int row, String labelText, Component field) {
+        JLabel label = new JLabel(labelText);
+        Dimension labelSize = new Dimension(135, 28);
+        label.setPreferredSize(labelSize);
+        label.setMinimumSize(labelSize);
+
+        if (field instanceof JTextField) {
+            Dimension fieldSize = new Dimension(120, 28);
+            field.setPreferredSize(fieldSize);
+            field.setMinimumSize(new Dimension(80, 28));
+        }
+
+        GridBagConstraints labelConstraints = new GridBagConstraints();
+        labelConstraints.gridx = 0;
+        labelConstraints.gridy = row;
+        labelConstraints.weightx = 0.0;
+        labelConstraints.anchor = GridBagConstraints.WEST;
+        labelConstraints.insets = new Insets(4, 0, 4, 10);
+        group.add(label, labelConstraints);
+
+        GridBagConstraints fieldConstraints = new GridBagConstraints();
+        fieldConstraints.gridx = 1;
+        fieldConstraints.gridy = row;
+        fieldConstraints.weightx = 1.0;
+        fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
+        fieldConstraints.anchor = GridBagConstraints.WEST;
+        fieldConstraints.insets = new Insets(4, 0, 4, 0);
+        group.add(field, fieldConstraints);
+    }
+
+    private void addGroupTextAreaRow(JPanel group, int row, String labelText, JTextArea field, int height) {
+        JPanel block = new JPanel(new BorderLayout(0, 4));
+        block.add(new JLabel(labelText), BorderLayout.NORTH);
+        JScrollPane scrollPane = new JScrollPane(field);
+        scrollPane.setPreferredSize(new Dimension(120, height));
+        scrollPane.setMinimumSize(new Dimension(100, height));
+        block.add(scrollPane, BorderLayout.CENTER);
+        addGroupFullRow(group, row, block);
+    }
+
+    private static class ScrollableWidthPanel extends JPanel implements Scrollable {
+        ScrollableWidthPanel(java.awt.LayoutManager layout) {
+            super(layout);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(visibleRect.height - 16, 16);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
     }
 
     private void resolveWechatOpenId() {
@@ -2619,9 +2744,6 @@ public class MentionFrame extends JFrame {
             wechatTemplateId.setText(configValue(config, "wechat.app.templateId", ""));
             wechatEnvId.setText(configValue(config, "wechat.app.envId", ""));
             listenGroupMention.setSelected(config.getBooleanValue("listenGroupMention"));
-            backgroundHookEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.BACKGROUND_HOOK_ENABLED));
-            mcpPort.setText(configValue(config, MentionSettingProxy.MCP_PORT_KEY,
-                    String.valueOf(MentionMcpHttpServer.DEFAULT_PORT)));
             importantSoundEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.IMPORTANT_SOUND_ENABLED));
             focusX = config.containsKey("focusX") ? config.getIntValue("focusX") : -1;
             focusY = config.containsKey("focusY") ? config.getIntValue("focusY") : -1;
@@ -2640,6 +2762,17 @@ public class MentionFrame extends JFrame {
         messagePushEnabled.setSelected(config.getBooleanValue("message.push.enabled"));
         atUserNames.setText(configFilterValues(config, "atUserName"));
         unreadConversationNames.setText(configFilterValues(config, "unreadConversationNames"));
+        pollingInterval.setText(configValue(config, "pollingIntervalSeconds", "60"));
+        backgroundHookEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.BACKGROUND_HOOK_ENABLED));
+        mcpPort.setText(configValue(config, MentionSettingProxy.MCP_PORT_KEY,
+                String.valueOf(MentionMcpHttpServer.DEFAULT_PORT)));
+        JSONObject assistantConfig = config.getJSONObject(MentionSettingProxy.PERSONAL_ASSISTANT_KEY);
+        personalAssistantEnabled.setSelected(assistantConfig != null
+                && assistantConfig.getBooleanValue(MentionSettingProxy.PERSONAL_ASSISTANT_ENABLED_KEY));
+        personalAssistantConversationName.setText(assistantConfig == null ? ""
+                : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY, ""));
+        personalAssistantBotName.setText(assistantConfig == null ? ""
+                : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_BOT_NAME_KEY, ""));
     }
 
     private void onConfigChange(JSONObject config, Set<String> changedKeys, MentionSettingProxy.ChangeOrigin origin) {
@@ -2729,6 +2862,18 @@ public class MentionFrame extends JFrame {
         config.put("unreadConversationNames", filterValues(unreadConversationNames.getText()));
         config.put("listenGroupMention", listenGroupMention.isSelected());
         config.put(MentionSettingProxy.BACKGROUND_HOOK_ENABLED, backgroundHookEnabled.isSelected());
+        boolean assistantEnabled = personalAssistantEnabled.isSelected();
+        String assistantConversation = personalAssistantConversationName.getText().trim();
+        String assistantBot = personalAssistantBotName.getText().trim();
+        if (!assistantEnabled && assistantConversation.isEmpty() && assistantBot.isEmpty()) {
+            config.remove(MentionSettingProxy.PERSONAL_ASSISTANT_KEY);
+        } else {
+            JSONObject assistantConfig = new JSONObject(true);
+            assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_ENABLED_KEY, assistantEnabled);
+            assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY, assistantConversation);
+            assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_BOT_NAME_KEY, assistantBot);
+            config.put(MentionSettingProxy.PERSONAL_ASSISTANT_KEY, assistantConfig);
+        }
         String portText = mcpPort.getText().trim();
         if (portText.isEmpty()) {
             config.put(MentionSettingProxy.MCP_PORT_KEY, MentionMcpHttpServer.DEFAULT_PORT);
