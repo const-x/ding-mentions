@@ -28,7 +28,7 @@ public class McpToolRegistry {
 
     private final Map<String, ToolEntry> tools;
 
-    public McpToolRegistry(MentionHookCommandHandler handler) {
+    public McpToolRegistry(IMentionHookCommandHandler handler) {
         if (handler == null) {
             throw new IllegalArgumentException("handler 不能为空");
         }
@@ -50,6 +50,12 @@ public class McpToolRegistry {
                 "通过本地钉钉消息提醒客户端回复指定的消息。",
                 replySchema(),
                 handler::reply);
+
+        register(map,
+                "sendMessage",
+                "向指定钉钉群聊或指定人员发送钉钉消息（支持纯文本与 Markdown 格式）；未指定群聊时私发给指定人员",
+                sendMessageSchema(),
+                handler::sendMessage);
 
         register(map,
                 "mentionClear",
@@ -141,6 +147,20 @@ public class McpToolRegistry {
         schema.put("type", "object");
         schema.put("properties", properties);
         schema.put("required", arrayOf("messageId", "text"));
+        return schema;
+    }
+
+    private static JSONObject sendMessageSchema() {
+        JSONObject properties = new JSONObject(true);
+        properties.put("content", stringProperty("消息内容，必填。支持纯文本与 Markdown 格式（如标题、列表、加粗、链接及 ![图片标题](https://...) 公网图片图文混排）"));
+        properties.put("groupName", stringProperty("可选，群聊名称；为空时表示私发给指定人员"));
+        properties.put("userName", stringProperty("人员名称；私发时必填，群发时传入则会在群内 @该人员"));
+        properties.put("title", stringProperty("可选，消息标题（显示在消息列表及 Markdown 卡片摘要）"));
+
+        JSONObject schema = new JSONObject(true);
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", arrayOf("content"));
         return schema;
     }
 

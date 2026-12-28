@@ -86,7 +86,20 @@ public class MentionMcpHttpServerTest {
             HttpResponse listResp = postMcp(port, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", initResp.sessionId);
             assertEquals(200, listResp.statusCode);
             JSONArray tools = JSON.parseObject(listResp.body).getJSONObject("result").getJSONArray("tools");
-            assertEquals(8, tools.size());
+            assertEquals(9, tools.size());
+            boolean hasSendMessage = false;
+            for (int i = 0; i < tools.size(); i++) {
+                JSONObject tool = tools.getJSONObject(i);
+                if ("sendMessage".equals(tool.getString("name"))) {
+                    hasSendMessage = true;
+                    JSONObject inputSchema = tool.getJSONObject("inputSchema");
+                    assertTrue(inputSchema.getJSONArray("required").contains("content"));
+                    assertTrue(inputSchema.getJSONObject("properties").containsKey("groupName"));
+                    assertTrue(inputSchema.getJSONObject("properties").containsKey("userName"));
+                    assertTrue(inputSchema.getJSONObject("properties").containsKey("title"));
+                }
+            }
+            assertTrue(hasSendMessage);
 
             HttpResponse snapshotResp = postMcp(port,
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"mentionSnapshot\",\"arguments\":{}}}",
@@ -124,6 +137,11 @@ public class MentionMcpHttpServerTest {
                     "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"mentionDelete\",\"arguments\":{}}}",
                     initResp.sessionId);
             assertTrue(JSON.parseObject(invalidDeleteResp.body).getJSONObject("result").getBooleanValue("isError"));
+
+            HttpResponse invalidSendResp = postMcp(port,
+                    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"sendMessage\",\"arguments\":{\"content\":\"hi\"}}}",
+                    initResp.sessionId);
+            assertTrue(JSON.parseObject(invalidSendResp.body).getJSONObject("result").getBooleanValue("isError"));
 
             HttpResponse healthResp = getHealth(port);
             assertEquals(200, healthResp.statusCode);

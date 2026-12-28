@@ -38,6 +38,7 @@ public class MentionService {
     private static final String PROFILE_CONFIG_KEY = "profile";
     private DwsCli cli;
     private final MentionSettingProxy settingProxy;
+    private final DwsTargetCache targetCache;
     private final Map<String, MentionMessage> unReads = new LinkedHashMap<String, MentionMessage>();
     private final List<MentionMessage> evictedIgnores = new ArrayList<MentionMessage>();
     private final Map<String, MentionMessage> ignores = new BoundedMentionMap<String, MentionMessage>(200,
@@ -62,6 +63,7 @@ public class MentionService {
 
     MentionService(MentionSettingProxy settingProxy, DwsCli cli){
         this.settingProxy = settingProxy;
+        this.targetCache = new DwsTargetCache(settingProxy.getConfigDirectory());
         this.cli = cli;
         this.ignoreFilter = new MessageFilter(settingProxy, "ignores");
         this.importantFilter = new MessageFilter(settingProxy, "importent");
@@ -749,6 +751,281 @@ public class MentionService {
                 temp.delete();
             }
         }
+    }
+
+    public static final class SendMessageResult {
+        public final boolean groupMode;
+        public final String groupName;
+        public final String conversationId;
+        public final String userName;
+        public final String openDingTalkId;
+        public final String userId;
+        public final String title;
+
+        SendMessageResult(boolean groupMode, String groupName, String conversationId,
+                          String userName, String openDingTalkId, String userId, String title) {
+            this.groupMode = groupMode;
+            this.groupName = groupName;
+            this.conversationId = conversationId;
+            this.userName = userName;
+            this.openDingTalkId = openDingTalkId;
+            this.userId = userId;
+            this.title = title;
+        }
+    }
+
+    private static final class ResolvedGroup {
+        final String conversationId;
+        final String name;
+        final boolean fromCache;
+
+        ResolvedGroup(String conversationId, String name, boolean fromCache) {
+            this.conversationId = conversationId;
+            this.name = name;
+            this.fromCache = fromCache;
+        }
+    }
+
+    private static final class ResolvedUser {
+        final String openDingTalkId;
+        final String userId;
+        final String name;
+        final String nick;
+        final String title;
+        final boolean fromCache;
+
+        ResolvedUser(String openDingTalkId, String userId, String name, String nick, String title, boolean fromCache) {
+            this.openDingTalkId = openDingTalkId;
+            this.userId = userId;
+            this.name = name;
+            this.nick = nick;
+            this.title = title;
+            this.fromCache = fromCache;
+        }
+    }
+
+    public void sendMessageToTargetInBackground(final ConsoleIOProxy console, final String content,
+                                                final String groupName, final String userName, final String title,
+                                                final Consumer<SendMessageResult> onSuccess,
+                                                final Consumer<Exception> onError) {
+        if (isBlank(content)) {
+            throw new IllegalArgumentException("消息内容 content 不能为空");
+        }
+        if (isBlank(groupName) && isBlank(userName)) {
+            throw new IllegalArgumentException("未指定 groupName 时，私发消息必须提供 userName");
+        }
+        markReadExecutor.submit(() -> {
+            try {
+                SendMessageResult result = sendMessageToTarget(console, content, groupName, userName, title);
+                if (onSuccess != null) {
+                    onSuccess.accept(result);
+                }
+            } catch (Exception e) {
+                if (onError != null) {
+                    onError.accept(e);
+                }
+            }
+        });
+    }
+
+    public SendMessageResult sendMessageToTarget(ConsoleIOProxy console, String content,
+                                               String groupName, String userName, String title) throws Exception {
+        if (isBlank(content)) {
+            throw new IllegalArgumentException("消息内容 content 不能为空");
+        }
+        String trimmedContent = content.trim();
+        String trimmedGroupName = groupName == null ? "" : groupName.trim();
+        String trimmedUserName = userName == null ? "" : userName.trim();
+        String trimmedTitle = title == null ? "" : title.trim();
+        boolean groupMode = !trimmedGroupName.isEmpty();
+        if (!groupMode && trimmedUserName.isEmpty()) {
+            throw new IllegalArgumentException("未指定 groupName 时，私发消息必须提供 userName");
+        }
+        if (cli == null) {
+            throw new IllegalStateException("DwsCli 尚未初始化");
+        }
+        String profile = resolveCurrentProfile();
+        return sendWithCacheFallback(console, profile, trimmedContent, groupMode, trimmedGroupName,
+                trimmedUserName, trimmedTitle, false);
+    }
+
+    private SendMessageResult sendWithCacheFallback(ConsoleIOProxy console, String profile, String content,
+                                                    boolean groupMode, String groupName, String userName,
+                                                    String title, boolean forceRefresh) throws Exception {
+        ResolvedGroup group = groupMode ? resolveGroup(console, profile, groupName, forceRefresh) : null;
+        ResolvedUser user = !userName.isEmpty() ? resolveUser(console, profile, userName, forceRefresh) : null;
+        try {
+            if (groupMode) {
+                List<String> atIds = Collections.emptyList();
+                if (user != null) {
+                    if (isBlank(user.openDingTalkId)) {
+                        throw new IllegalStateException("人员 " + userName + " 缺少 openDingTalkId，无法在群内 @");
+                    }
+                    atIds = Collections.singletonList(user.openDingTalkId);
+                }
+                cli.sendText(console, true, group.conversationId, false, atIds, content, title);
+                console.info("已发送群消息: " + group.name + "(" + group.conversationId + ")");
+                return new SendMessageResult(true, group.name, group.conversationId,
+                        user == null ? "" : user.name,
+                        user == null ? "" : user.openDingTalkId,
+                        user == null ? "" : user.userId,
+                        title);
+            }
+            boolean useUserId = isBlank(user.openDingTalkId);
+            String targetId = useUserId ? user.userId : user.openDingTalkId;
+            cli.sendText(console, false, targetId, useUserId, Collections.emptyList(), content, title);
+            console.info("已发送私聊消息: " + user.name + "(" + targetId + ")");
+            return new SendMessageResult(false, "", "", user.name, user.openDingTalkId, user.userId, title);
+        } catch (Exception e) {
+            boolean usedCache = (group != null && group.fromCache) || (user != null && user.fromCache);
+            if (!forceRefresh && usedCache) {
+                if (group != null && group.fromCache) {
+                    targetCache.invalidateGroup(profile, groupName, group.name);
+                }
+                if (user != null && user.fromCache) {
+                    targetCache.invalidateUser(profile, userName, user.name);
+                }
+                console.warning("使用缓存目标发送失败，清理缓存并重新查询后重试: " + e.getMessage());
+                return sendWithCacheFallback(console, profile, content, groupMode, groupName, userName, title, true);
+            }
+            throw e;
+        }
+    }
+
+    private String resolveCurrentProfile() throws IOException {
+        String profile = cli.getProfile();
+        if (isBlank(profile)) {
+            JSONObject config = settingProxy.read();
+            profile = config.getString(PROFILE_CONFIG_KEY);
+            if (!isBlank(profile)) {
+                cli.setProfile(profile);
+            }
+        }
+        return profile == null ? "" : profile.trim();
+    }
+
+    private ResolvedGroup resolveGroup(ConsoleIOProxy console, String profile, String groupName,
+                                       boolean forceRefresh) throws Exception {
+        if (!forceRefresh) {
+            DwsTargetCache.CachedGroup cached = targetCache.findGroup(profile, groupName);
+            if (cached != null) {
+                return new ResolvedGroup(cached.conversationId,
+                        isBlank(cached.name) ? groupName : cached.name, true);
+            }
+        }
+        JSONArray items = cli.searchGroups(console, groupName);
+        List<ResolvedGroup> candidates = new ArrayList<ResolvedGroup>();
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                if (item == null) continue;
+                String id = firstNonBlank(item, "openConversationId", "conversationId", "conversation_id");
+                if (isBlank(id)) continue;
+                String name = firstNonBlank(item, "title", "name", "groupName", "conversationName");
+                candidates.add(new ResolvedGroup(id, isBlank(name) ? groupName : name, false));
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("未找到匹配的群聊: " + groupName);
+        }
+        ResolvedGroup selected;
+        if (candidates.size() == 1) {
+            selected = candidates.get(0);
+        } else {
+            List<ResolvedGroup> exact = new ArrayList<ResolvedGroup>();
+            for (ResolvedGroup candidate : candidates) {
+                if (groupName.equals(candidate.name)) {
+                    exact.add(candidate);
+                }
+            }
+            if (exact.size() == 1) {
+                selected = exact.get(0);
+            } else {
+                StringBuilder detail = new StringBuilder();
+                int limit = Math.min(candidates.size(), 10);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) detail.append(", ");
+                    ResolvedGroup c = candidates.get(i);
+                    detail.append(c.name).append("(").append(c.conversationId).append(")");
+                }
+                throw new IllegalArgumentException("匹配到多个群聊，请提供更精确的群聊名称: " + detail);
+            }
+        }
+        targetCache.putGroup(profile, groupName,
+                new DwsTargetCache.CachedGroup(selected.conversationId, selected.name, System.currentTimeMillis()));
+        return selected;
+    }
+
+    private ResolvedUser resolveUser(ConsoleIOProxy console, String profile, String userName,
+                                     boolean forceRefresh) throws Exception {
+        if (!forceRefresh) {
+            DwsTargetCache.CachedUser cached = targetCache.findUser(profile, userName);
+            if (cached != null) {
+                return new ResolvedUser(cached.openDingTalkId, cached.userId,
+                        isBlank(cached.name) ? userName : cached.name, cached.nick, cached.title, true);
+            }
+        }
+        JSONArray items = cli.searchUsers(console, userName);
+        List<ResolvedUser> candidates = new ArrayList<ResolvedUser>();
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                if (item == null) continue;
+                String openDingTalkId = firstNonBlank(item, "openDingTalkId", "open_dingtalk_id");
+                String userId = firstNonBlank(item, "userId", "userid", "user_id");
+                if (isBlank(openDingTalkId) && isBlank(userId)) continue;
+                String name = firstNonBlank(item, "name", "orgUserName", "nick");
+                String nick = firstNonBlank(item, "nick");
+                String title = firstNonBlank(item, "title", "position");
+                candidates.add(new ResolvedUser(openDingTalkId, userId,
+                        isBlank(name) ? userName : name, nick, title, false));
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("未找到匹配的人员: " + userName);
+        }
+        ResolvedUser selected;
+        if (candidates.size() == 1) {
+            selected = candidates.get(0);
+        } else {
+            List<ResolvedUser> exact = new ArrayList<ResolvedUser>();
+            for (ResolvedUser candidate : candidates) {
+                if (userName.equals(candidate.name) || userName.equals(candidate.nick)) {
+                    exact.add(candidate);
+                }
+            }
+            if (exact.size() == 1) {
+                selected = exact.get(0);
+            } else {
+                StringBuilder detail = new StringBuilder();
+                int limit = Math.min(candidates.size(), 10);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) detail.append(", ");
+                    ResolvedUser c = candidates.get(i);
+                    detail.append(c.name);
+                    if (!isBlank(c.title)) {
+                        detail.append("[").append(c.title).append("]");
+                    }
+                    String id = isBlank(c.openDingTalkId) ? c.userId : c.openDingTalkId;
+                    detail.append("(").append(id).append(")");
+                }
+                throw new IllegalArgumentException("匹配到多个人员，请提供更精确的人员名称: " + detail);
+            }
+        }
+        targetCache.putUser(profile, userName,
+                new DwsTargetCache.CachedUser(selected.openDingTalkId, selected.userId,
+                        selected.name, selected.nick, selected.title, System.currentTimeMillis()));
+        return selected;
+    }
+
+    private static String firstNonBlank(JSONObject obj, String... keys) {
+        for (String key : keys) {
+            String value = obj.getString(key);
+            if (!isBlank(value)) {
+                return value.trim();
+            }
+        }
+        return "";
     }
 
     private static boolean isBlank(String value) {

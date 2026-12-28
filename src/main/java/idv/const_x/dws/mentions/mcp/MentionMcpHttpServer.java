@@ -54,7 +54,7 @@ public class MentionMcpHttpServer implements Closeable {
         this.settingProxy = settingProxy;
         this.console = console == null ? ConsoleIOProxy.getInstance() : console;
         this.fixedPort = fixedPort;
-        MentionHookCommandHandler commandHandler = new MentionHookCommandHandler(
+        IMentionHookCommandHandler commandHandler = new MentionHookCommandHandler(
                 service, settingProxy, this.console, onMessagesChanged, onConfigChanged);
         this.rpcHandler = new McpJsonRpcHandler(new McpToolRegistry(commandHandler));
     }

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * 钉钉消息提醒本地命令处理器，为 MCP 工具提供底层业务操作。
  */
-public class MentionHookCommandHandler {
+public class MentionHookCommandHandler implements IMentionHookCommandHandler {
     private static final long REPLY_WAIT_SECONDS = 30L;
 
     private final MentionService service;
@@ -46,10 +46,12 @@ public class MentionHookCommandHandler {
         this.onConfigChanged = onConfigChanged;
     }
 
+    @Override
     public JSONObject snapshot() {
         return buildSnapshotJson(service);
     }
 
+    @Override
     public JSONObject delete(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
@@ -103,6 +105,7 @@ public class MentionHookCommandHandler {
         return result;
     }
 
+    @Override
     public JSONObject reply(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
@@ -152,6 +155,76 @@ public class MentionHookCommandHandler {
         return result;
     }
 
+    @Override
+    public JSONObject sendMessage(JSONObject request) {
+        if (request == null) {
+            return errorResponse("请求参数不能为空");
+        }
+        String content = request.getString("content");
+        String groupName = trimToEmpty(request.getString("groupName"));
+        String userName = trimToEmpty(request.getString("userName"));
+        String title = trimToEmpty(request.getString("title"));
+        if (trimToEmpty(content).isEmpty()) {
+            return errorResponse("消息内容 content 不能为空");
+        }
+        if (groupName.isEmpty() && userName.isEmpty()) {
+            return errorResponse("未指定 groupName 时，私发消息必须提供 userName");
+        }
+
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<MentionService.SendMessageResult> successRef =
+                new AtomicReference<MentionService.SendMessageResult>();
+        AtomicReference<Exception> failureRef = new AtomicReference<Exception>();
+        try {
+            service.sendMessageToTargetInBackground(console, content, groupName, userName, title,
+                    res -> {
+                        successRef.set(res);
+                        latch.countDown();
+                    },
+                    error -> {
+                        failureRef.set(error);
+                        latch.countDown();
+                    });
+            if (!latch.await(REPLY_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                return errorResponse("发送消息超时");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return errorResponse("发送消息被中断: " + e.getMessage());
+        } catch (RuntimeException e) {
+            return errorResponse("发送消息失败: " + e.getMessage());
+        }
+        if (failureRef.get() != null) {
+            return errorResponse("发送消息失败: " + failureRef.get().getMessage());
+        }
+
+        MentionService.SendMessageResult sendResult = successRef.get();
+        JSONObject result = new JSONObject(true);
+        result.put("ok", true);
+        result.put("action", "sendMessage");
+        result.put("mode", sendResult.groupMode ? "group" : "direct");
+        if (!sendResult.groupName.isEmpty()) {
+            result.put("groupName", sendResult.groupName);
+        }
+        if (!sendResult.conversationId.isEmpty()) {
+            result.put("conversationId", sendResult.conversationId);
+        }
+        if (!sendResult.userName.isEmpty()) {
+            result.put("userName", sendResult.userName);
+        }
+        if (!sendResult.openDingTalkId.isEmpty()) {
+            result.put("openDingTalkId", sendResult.openDingTalkId);
+        }
+        if (!sendResult.userId.isEmpty()) {
+            result.put("userId", sendResult.userId);
+        }
+        if (!sendResult.title.isEmpty()) {
+            result.put("title", sendResult.title);
+        }
+        return result;
+    }
+
+    @Override
     public JSONObject clear(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
@@ -184,6 +257,7 @@ public class MentionHookCommandHandler {
         return result;
     }
 
+    @Override
     public JSONObject getRules() {
         if (settingProxy == null) {
             return errorResponse("配置代理不可用，无法读取规则");
@@ -204,6 +278,7 @@ public class MentionHookCommandHandler {
         }
     }
 
+    @Override
     public JSONObject addRule(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
@@ -247,6 +322,7 @@ public class MentionHookCommandHandler {
         }
     }
 
+    @Override
     public JSONObject updateRule(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
@@ -302,6 +378,7 @@ public class MentionHookCommandHandler {
         }
     }
 
+    @Override
     public JSONObject setMessagePushEnabled(JSONObject request) {
         if (request == null) {
             return errorResponse("请求参数不能为空");
