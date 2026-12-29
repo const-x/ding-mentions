@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 
 public final class MessagePushService {
-    private static final String ENABLED = "message.push.enabled";
+    private static final String ENABLED = MentionSettingProxy.MESSAGE_PUSH_ENABLED;
 
     private final MentionSettingProxy settingProxy;
     private final ConsoleIOProxy console;

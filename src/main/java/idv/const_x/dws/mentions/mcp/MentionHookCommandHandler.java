@@ -271,7 +271,7 @@ public class MentionHookCommandHandler implements IMentionHookCommandHandler {
             result.put("ignores", normalizeRuleArray(config.getJSONArray("ignores")));
             JSONArray atUserName = config.getJSONArray("atUserName");
             result.put("atUserName", atUserName == null ? new JSONArray() : atUserName);
-            result.put("messagePushEnabled", config.getBooleanValue("message.push.enabled"));
+            result.put("messagePushEnabled", config.getBooleanValue(MentionSettingProxy.MESSAGE_PUSH_ENABLED));
             return result;
         } catch (IOException e) {
             return errorResponse("读取规则配置失败: " + e.getMessage());
@@ -392,7 +392,7 @@ public class MentionHookCommandHandler implements IMentionHookCommandHandler {
         }
         try {
             JSONObject config = settingProxy.read();
-            config.put("message.push.enabled", enabled);
+            config.put(MentionSettingProxy.MESSAGE_PUSH_ENABLED, enabled);
             settingProxy.write(config);
             notifyConfigChanged();
 
