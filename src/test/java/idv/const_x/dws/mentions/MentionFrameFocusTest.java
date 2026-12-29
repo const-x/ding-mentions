@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -81,6 +82,29 @@ public class MentionFrameFocusTest {
 
         assertEquals(1, drained.size());
         assertEquals("viewed", drained.get(0).getMessageId());
+        service.close();
+    }
+
+    @Test
+    public void drainViewedOrRepliedMessagesRemovesViewedOrRepliedAndUnpinnedMessages() {
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        MentionService service = new MentionService(settingProxy);
+        MentionMessage unread = message("unread", false);
+        MentionMessage viewed = message("viewed", false);
+        viewed.markViewed();
+        MentionMessage replied = message("replied", false);
+        replied.markReplied();
+        MentionMessage viewedPinned = message("viewed-pinned", true);
+        viewedPinned.markViewed();
+        MentionMessage repliedPinned = message("replied-pinned", true);
+        repliedPinned.markReplied();
+
+        List<MentionMessage> drained = service.drainViewedOrRepliedMessages(
+                Arrays.asList(unread, viewed, replied, viewedPinned, repliedPinned));
+
+        assertEquals(2, drained.size());
+        assertEquals("viewed", drained.get(0).getMessageId());
+        assertEquals("replied", drained.get(1).getMessageId());
         service.close();
     }
 
@@ -174,6 +198,141 @@ public class MentionFrameFocusTest {
             assertEquals("unread-1", service.messages(false).get(0).getMessageId());
             assertEquals(1, service.messages(true).size());
             assertEquals("ignored-pinned", service.messages(true).get(0).getMessageId());
+        } finally {
+            if (frameHolder[0] != null) {
+                SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+            }
+        }
+    }
+
+    @Test
+    public void focusWindowClearReadButtonClearsViewedAndRepliedMessagesAcrossBothLists() throws Exception {
+        Assume.assumeFalse(GraphicsEnvironment.isHeadless());
+
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        StubMentionService service = new StubMentionService(settingProxy);
+        MentionMessage mainUnread = message("main-unread", false);
+        MentionMessage mainViewed = message("main-viewed", false);
+        mainViewed.markViewed();
+        MentionMessage mainReplied = message("main-replied", false);
+        mainReplied.markReplied();
+        MentionMessage mainViewedPinned = message("main-viewed-pinned", true);
+        mainViewedPinned.markViewed();
+
+        MentionMessage ignoredUnread = message("ignored-unread", false);
+        MentionMessage ignoredViewed = message("ignored-viewed", false);
+        ignoredViewed.markViewed();
+        MentionMessage ignoredReplied = message("ignored-replied", false);
+        ignoredReplied.markReplied();
+        MentionMessage ignoredRepliedPinned = message("ignored-replied-pinned", true);
+        ignoredRepliedPinned.markReplied();
+
+        service.unreadMessages.addAll(Arrays.asList(mainUnread, mainViewed, mainReplied, mainViewedPinned));
+        service.ignoredMessages.addAll(Arrays.asList(ignoredUnread, ignoredViewed, ignoredReplied, ignoredRepliedPinned));
+
+        final MentionFrame[] frameHolder = new MentionFrame[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    frameHolder[0] = new MentionFrame(service, settingProxy);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            MentionFrame frame = frameHolder[0];
+            SwingUtilities.invokeAndWait(() -> frame.getRefreshButton().doClick());
+            waitForRefresh(frame, "忽略 4");
+
+            SwingUtilities.invokeAndWait(() -> frame.getFocusButton().doClick());
+
+            SwingUtilities.invokeAndWait(() -> {
+                JFrame focusWindow = frame.getFocusWindow();
+                JButton clearReadButton = frame.getFocusClearReadButton();
+                assertTrue(containsComponent(focusWindow.getContentPane(), clearReadButton));
+                assertEquals("清空已读", clearReadButton.getText());
+                assertTrue(clearReadButton.isEnabled());
+                Rectangle bounds = SwingUtilities.convertRectangle(
+                        clearReadButton.getParent(), clearReadButton.getBounds(), focusWindow.getContentPane());
+                assertTrue("清空已读按钮应完整位于专注窗口内",
+                        bounds.x >= 0 && bounds.y >= 0
+                                && bounds.x + bounds.width <= focusWindow.getContentPane().getWidth()
+                                && bounds.y + bounds.height <= focusWindow.getContentPane().getHeight());
+
+                clearReadButton.doClick();
+
+                assertTrue(frame.isFocusMode());
+                assertFalse(clearReadButton.isEnabled());
+                assertEquals("未读 2 [ ⚠ 0 ]｜忽略 2[⏸]", frame.getFocusCountText());
+            });
+
+            assertEquals(Arrays.asList(mainUnread, mainViewedPinned), service.messages(false));
+            assertEquals(Arrays.asList(ignoredUnread, ignoredRepliedPinned), service.messages(true));
+            assertEquals(1, service.markedReadBatches.size());
+            assertEquals(Arrays.asList(mainViewed, mainReplied, ignoredViewed, ignoredReplied),
+                    service.markedReadBatches.get(0));
+        } finally {
+            if (frameHolder[0] != null) {
+                SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+            }
+        }
+    }
+
+    @Test
+    public void focusWindowPollingButtonTogglesAndSyncsWithMainStartButtonWithinCompactWidth() throws Exception {
+        Assume.assumeFalse(GraphicsEnvironment.isHeadless());
+
+        MentionSettingProxy settingProxy = new MentionSettingProxy();
+        StubMentionService service = new StubMentionService(settingProxy);
+        service.unreadMessages.add(message("unread-1", false));
+
+        final MentionFrame[] frameHolder = new MentionFrame[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    frameHolder[0] = new MentionFrame(service, settingProxy);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            MentionFrame frame = frameHolder[0];
+            SwingUtilities.invokeAndWait(() -> frame.getFocusButton().doClick());
+
+            SwingUtilities.invokeAndWait(() -> {
+                JFrame focusWindow = frame.getFocusWindow();
+                JButton focusStart = frame.getFocusStartButton();
+                JButton mainStart = frame.getStartButton();
+                JButton clearRead = frame.getFocusClearReadButton();
+                JButton ignored = frame.getFocusMarkIgnoredReadButton();
+                JButton all = frame.getFocusMarkAllReadButton();
+
+                assertEquals(340, focusWindow.getWidth());
+                assertEquals(50, focusWindow.getHeight());
+                assertEquals("开始轮询", focusStart.getText());
+                assertEquals("开始轮询", mainStart.getText());
+                assertTrue(frame.getFocusCountText().endsWith("[⏸]"));
+
+                for (JButton button : Arrays.asList(focusStart, clearRead, ignored, all)) {
+                    assertTrue(containsComponent(focusWindow.getContentPane(), button));
+                    Rectangle bounds = SwingUtilities.convertRectangle(
+                            button.getParent(), button.getBounds(), focusWindow.getContentPane());
+                    assertTrue("按钮应完整位于专注窗口内: " + button.getText(),
+                            bounds.x >= 0 && bounds.y >= 0
+                                    && bounds.x + bounds.width <= focusWindow.getContentPane().getWidth()
+                                    && bounds.y + bounds.height <= focusWindow.getContentPane().getHeight());
+                }
+
+                focusStart.doClick();
+                assertEquals("暂停轮询", focusStart.getText());
+                assertEquals("暂停轮询", mainStart.getText());
+                assertEquals(mainStart.getForeground(), focusStart.getForeground());
+                assertFalse(frame.getFocusCountText().endsWith("[⏸]"));
+
+                mainStart.doClick();
+                assertEquals("开始轮询", focusStart.getText());
+                assertEquals("开始轮询", mainStart.getText());
+                assertEquals(mainStart.getForeground(), focusStart.getForeground());
+                assertTrue(frame.getFocusCountText().endsWith("[⏸]"));
+            });
         } finally {
             if (frameHolder[0] != null) {
                 SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
@@ -616,25 +775,38 @@ public class MentionFrameFocusTest {
 
         @Override
         public synchronized List<MentionMessage> drainMessages(List<MentionMessage> source) {
-            return drainMatching(source, false);
+            return drainMatching(source, message -> true);
         }
 
         @Override
         public synchronized List<MentionMessage> drainViewedMessages(List<MentionMessage> source) {
-            return drainMatching(source, true);
+            return drainMatching(source, MentionMessage::isViewed);
         }
 
-        private List<MentionMessage> drainMatching(List<MentionMessage> source, boolean viewedOnly) {
+        @Override
+        public synchronized List<MentionMessage> drainViewedOrRepliedMessages(List<MentionMessage> source) {
+            return drainMatching(source, message -> message.isViewed() || message.isReplied());
+        }
+
+        private List<MentionMessage> drainMatching(List<MentionMessage> source, Predicate<MentionMessage> matcher) {
             List<MentionMessage> drained = new ArrayList<MentionMessage>();
             if (source == null) return drained;
             for (MentionMessage message : source) {
                 if (message == null || message.isPinned()) continue;
-                if (viewedOnly && !message.isViewed()) continue;
+                if (!matcher.test(message)) continue;
                 drained.add(message);
                 unreadMessages.remove(message);
                 ignoredMessages.remove(message);
             }
             return drained;
+        }
+
+        @Override
+        public void startGroupMentionConsumer(ConsoleIOProxy console, java.util.function.Consumer<MentionMessage> listener) {
+        }
+
+        @Override
+        public void stopGroupMentionConsumer() {
         }
 
         @Override

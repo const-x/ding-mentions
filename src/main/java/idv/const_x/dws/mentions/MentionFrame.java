@@ -94,7 +94,7 @@ import java.util.Map;
 import java.util.Set;
 
 public class MentionFrame extends JFrame {
-    private static final int FOCUS_WIDTH = 370;
+    private static final int FOCUS_WIDTH = 340;
     private static final int FOCUS_HEIGHT = 50;
     private static final int FOCUS_POPUP_GAP = 4;
     private static final int FOCUS_POPUP_MAX_BODY_HEIGHT = 260;
@@ -167,6 +167,8 @@ public class MentionFrame extends JFrame {
     private final JLabel focusSeparatorLabel = new JLabel("｜");
     private final JLabel focusIgnoredLabel = new JLabel("忽略 0");
     private final JLabel focusPausedLabel = new JLabel("");
+    private final JButton focusStart = new JButton("开始轮询");
+    private final JButton focusClearRead = new JButton("清空已读");
     private final JButton focusMarkIgnoredRead = new JButton("已读忽略");
     private final JButton focusMarkAllRead = new JButton("已读所有");
     private final JButton focusCloseApp = new JButton("X");
@@ -291,7 +293,7 @@ public class MentionFrame extends JFrame {
         focusContent.setBackground(new Color(33, 37, 41));
         focusContent.setBorder(BorderFactory.createLineBorder(new Color(97, 97, 97)));
 
-        Font focusFont = new Font(Font.SANS_SERIF, Font.BOLD, 16);
+        Font focusFont = new Font(Font.SANS_SERIF, Font.BOLD, 14);
         JLabel[] countLabels = {focusUnreadLabel, focusImportantLabel, focusSeparatorLabel, focusIgnoredLabel, focusPausedLabel};
         JPanel countRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
         countRow.setOpaque(false);
@@ -306,24 +308,30 @@ public class MentionFrame extends JFrame {
         focusIgnoredLabel.setToolTipText("点击查看忽略消息列表");
 
         focusCountPanel.setOpaque(false);
-        focusCountPanel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
+        focusCountPanel.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 2));
         focusCountPanel.add(countRow);
         focusContent.add(focusCountPanel, BorderLayout.CENTER);
 
+        configureCompactFocusButton(focusStart, "开始/暂停定时轮询", this::togglePolling);
+        configureCompactFocusButton(focusClearRead, "清空关注与忽略列表中所有已读或已回消息（已钉住消息除外）",
+                this::clearAllReadAndRepliedAsync);
         configureCompactFocusButton(focusMarkIgnoredRead, "将忽略消息全部标记为已读（已钉住消息除外）",
                 () -> removeAllAsync(unimportantMessageTable));
         configureCompactFocusButton(focusMarkAllRead, "将关注与忽略消息全部标记为已读（已钉住消息除外）",
                 this::markAllMessagesReadAsync);
+        updateStartStyle();
 
-        JPanel buttonStack = new JPanel(new GridLayout(2, 1, 0, 2));
-        buttonStack.setOpaque(false);
-        buttonStack.add(focusMarkIgnoredRead);
-        buttonStack.add(focusMarkAllRead);
+        JPanel buttonGrid = new JPanel(new GridLayout(2, 2, 2, 2));
+        buttonGrid.setOpaque(false);
+        buttonGrid.add(focusStart);
+        buttonGrid.add(focusMarkIgnoredRead);
+        buttonGrid.add(focusClearRead);
+        buttonGrid.add(focusMarkAllRead);
 
         JPanel focusActions = new JPanel(new GridBagLayout());
         focusActions.setOpaque(false);
-        focusActions.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
-        focusActions.add(buttonStack);
+        focusActions.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        focusActions.add(buttonGrid);
 
         focusCloseApp.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
         focusCloseApp.setForeground(Color.WHITE);
@@ -403,7 +411,7 @@ public class MentionFrame extends JFrame {
         button.setOpaque(true);
         button.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new Color(140, 148, 158)),
-                BorderFactory.createEmptyBorder(1, 8, 1, 8)));
+                BorderFactory.createEmptyBorder(1, 4, 1, 4)));
         button.setFocusable(false);
         button.setToolTipText(toolTip);
         button.addActionListener(e -> action.run());
@@ -1898,18 +1906,14 @@ public class MentionFrame extends JFrame {
     }
 
     private void updateStartStyle() {
-        // 2. 设置文字颜色
-        start.setForeground(Color.BLACK);
-        // 3. 根据状态设置背景色 (绿色: 46,125,50 / 红色: 198,40,40)
-        if (running) {
-            start.setForeground(new Color(198, 40, 40));
-            start.setText("暂停轮询");
-        } else {
-            start.setForeground(new Color(46, 125, 50));
-            start.setText("开始轮询");
-        }
-        // 4. 强制重绘 (可选，如果是在非EDT线程更新UI时很有用)
+        Color textColor = running ? new Color(198, 40, 40) : new Color(46, 125, 50);
+        String text = running ? "暂停轮询" : "开始轮询";
+        start.setForeground(textColor);
+        start.setText(text);
         start.repaint();
+        focusStart.setForeground(textColor);
+        focusStart.setText(text);
+        focusStart.repaint();
     }
 
     private void schedulePolling(int intervalSeconds) {
@@ -2311,6 +2315,12 @@ public class MentionFrame extends JFrame {
 
     JLabel getFocusIgnoredLabel() { return focusIgnoredLabel; }
 
+    JButton getStartButton() { return start; }
+
+    JButton getFocusStartButton() { return focusStart; }
+
+    JButton getFocusClearReadButton() { return focusClearRead; }
+
     JButton getFocusMarkIgnoredReadButton() { return focusMarkIgnoredRead; }
 
     JButton getFocusMarkAllReadButton() { return focusMarkAllRead; }
@@ -2367,6 +2377,8 @@ public class MentionFrame extends JFrame {
         focusPausedLabel.setForeground(foreground);
         focusCloseApp.setForeground(foreground);
 
+        focusClearRead.setEnabled(model.hasUnpinnedViewedOrRepliedMessages()
+                || unimportantModel.hasUnpinnedViewedOrRepliedMessages());
         focusMarkIgnoredRead.setEnabled(unimportantModel.hasUnpinnedMessages());
         focusMarkAllRead.setEnabled(model.hasUnpinnedMessages() || unimportantModel.hasUnpinnedMessages());
         updateFocusListPopup();
@@ -2517,6 +2529,27 @@ public class MentionFrame extends JFrame {
         updateMessageIndicators();
         status.setText(statusText);
         if (!messages.isEmpty()) service.markReadInBackground(console, messages);
+    }
+
+    private void clearAllReadAndRepliedAsync() {
+        List<MentionMessage> mainMessages = service.drainViewedOrRepliedMessages(service.messages(false));
+        List<MentionMessage> ignoredMessages = service.drainViewedOrRepliedMessages(service.messages(true));
+        if (mainMessages.isEmpty() && ignoredMessages.isEmpty()) {
+            status.setText("当前没有已读或已回消息");
+            return;
+        }
+        List<MentionMessage> allMessages = new ArrayList<MentionMessage>(mainMessages.size() + ignoredMessages.size());
+        allMessages.addAll(mainMessages);
+        allMessages.addAll(ignoredMessages);
+        clearMessagesFromUi(allMessages);
+        model.setMessages(service.messages(false));
+        unimportantModel.setMessages(service.messages(true));
+        if (messageDetailView != null) {
+            messageDetailView.setMessage(selectedForDetail(currentTable()));
+        }
+        updateMessageIndicators();
+        status.setText("已清空 " + allMessages.size() + " 条已读或已回消息");
+        service.markReadInBackground(console, allMessages);
     }
 
     private void markAllMessagesReadAsync() {
@@ -2780,7 +2813,7 @@ public class MentionFrame extends JFrame {
         importantEditors.clear();
         addEditors(ignoreEditors, config.getJSONArray("ignores"));
         addEditors(importantEditors, config.getJSONArray("importent"));
-        messagePushEnabled.setSelected(config.getBooleanValue("message.push.enabled"));
+        messagePushEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.MESSAGE_PUSH_ENABLED));
         atUserNames.setText(configFilterValues(config, "atUserName"));
         unreadConversationNames.setText(configFilterValues(config, "unreadConversationNames"));
         pollingInterval.setText(configValue(config, "pollingIntervalSeconds", "60"));
@@ -2877,7 +2910,7 @@ public class MentionFrame extends JFrame {
         config.put("wechat.app.openId", wechatOpenId.getText().trim());
         config.put("wechat.app.templateId", wechatTemplateId.getText().trim());
         config.put("wechat.app.envId", wechatEnvId.getText().trim());
-        config.put("message.push.enabled", messagePushEnabled.isSelected());
+        config.put(MentionSettingProxy.MESSAGE_PUSH_ENABLED, messagePushEnabled.isSelected());
         config.put(MentionSettingProxy.IMPORTANT_SOUND_ENABLED, importantSoundEnabled.isSelected());
         config.put("atUserName", filterValues(atUserNames.getText()));
         config.put("unreadConversationNames", filterValues(unreadConversationNames.getText()));
@@ -3790,6 +3823,12 @@ public class MentionFrame extends JFrame {
         }
         boolean hasDingMessage() { for (MentionMessage message : messages) if (message.isDing()) return true; return false; }
         boolean hasUnpinnedMessages() { for (MentionMessage message : messages) if (!message.isPinned()) return true; return false; }
+        boolean hasUnpinnedViewedOrRepliedMessages() {
+            for (MentionMessage message : messages) {
+                if (!message.isPinned() && (message.isViewed() || message.isReplied())) return true;
+            }
+            return false;
+        }
         Color conversationBackground(int row) {
             boolean alternate = false;
             for (int i = 1; i <= row; i++) {

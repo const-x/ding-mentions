@@ -131,7 +131,7 @@ public class MentionMcpHttpServerTest {
                     "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"mentionPushSet\",\"arguments\":{\"enabled\":true}}}",
                     initResp.sessionId);
             assertFalse(JSON.parseObject(pushResp.body).getJSONObject("result").getBooleanValue("isError"));
-            assertTrue(settingProxy.read().getBooleanValue("message.push.enabled"));
+            assertTrue(settingProxy.read().getBooleanValue(MentionSettingProxy.MESSAGE_PUSH_ENABLED));
 
             HttpResponse invalidDeleteResp = postMcp(port,
                     "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"mentionDelete\",\"arguments\":{}}}",
