@@ -1303,6 +1303,7 @@ public class MentionFrame extends JFrame {
 
         groupConstraints.gridy++;
         groupConstraints.insets = new Insets(0, 0, 0, 0);
+        content.add(buildWechatPushGroup(), groupConstraints);
 
         GridBagConstraints spacer = new GridBagConstraints();
         spacer.gridx = 0;
@@ -1370,6 +1371,26 @@ public class MentionFrame extends JFrame {
         return group;
     }
 
+    private JPanel buildWechatPushGroup() {
+        JPanel group = createSettingsGroupPanel("消息推送（微信）");
+        int row = 0;
+
+        addGroupFullRow(group, row++, messagePushEnabled);
+        addGroupFormRow(group, row++, "小程序 ID", wechatAppId);
+        addGroupFormRow(group, row++, "小程序 Secret", wechatAppSecret);
+        addGroupFormRow(group, row++, "微信云环境 ID", wechatEnvId);
+        addGroupFormRow(group, row++, "消息模板 ID", wechatTemplateId);
+
+
+        JPanel openIdPanel = new JPanel(new BorderLayout(6, 0));
+        wechatOpenId.setPreferredSize(new Dimension(120, 28));
+        wechatOpenId.setMinimumSize(new Dimension(80, 28));
+        resolveWechatOpenId.setPreferredSize(new Dimension(120, 28));
+        openIdPanel.add(wechatOpenId, BorderLayout.CENTER);
+        openIdPanel.add(resolveWechatOpenId, BorderLayout.EAST);
+        addGroupFormRow(group, row, "当前用户 OpenID", openIdPanel);
+        return group;
+    }
 
     private JPanel createSettingsGroupPanel(String title) {
         JPanel group = new JPanel(new GridBagLayout());
