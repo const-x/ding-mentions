@@ -26,9 +26,11 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class MentionSettingProxy extends RemoteConfigConsumer {
-    private static final String MESSAGE_PUSH_ENABLED = "message.push.enabled";
+    public static final String MESSAGE_PUSH_ENABLED = "messagePushEnabled";
     public static final String IMPORTANT_SOUND_ENABLED = "important.sound.enabled";
-    public static final String BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
+    public static final String BACKGROUND_HOOK_ENABLED = "backgroundHookEnabled";
+    private static final String LEGACY_MESSAGE_PUSH_ENABLED = "message.push.enabled";
+    private static final String LEGACY_BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
     public static final String MCP_PORT_KEY = MentionMcpHttpServer.PORT_CONFIG_KEY;
     public static final String PERSONAL_ASSISTANT_KEY = "personalAssistant";
     public static final String PERSONAL_ASSISTANT_ENABLED_KEY = "enabled";
@@ -36,7 +38,7 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     public static final String PERSONAL_ASSISTANT_BOT_NAME_KEY = "botName";
 
     public static final Set<String> SYNC_KEYS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
-            "importent", "ignores", "message.push.enabled", "unreadConversationNames",
+            "importent", "ignores", MESSAGE_PUSH_ENABLED, "unreadConversationNames",
             "atUserName", "quickSendPlans", "profile",
             "pollingIntervalSeconds", BACKGROUND_HOOK_ENABLED, MCP_PORT_KEY, PERSONAL_ASSISTANT_KEY
     )));
@@ -187,7 +189,7 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
             if (remoteTargetChanged) {
                 rebindConfig(remoteConfigName(eventConfig));
             } else if (!delta.isEmpty()) {
-                updateConfig(toRemoteConfig(delta));
+                updateConfig(copy(delta));
             }
         }
         for (ConfigChangeListener listener : configChangeListeners) {
@@ -202,48 +204,33 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
 
     @Override
     protected void onConfigChanged(RemoteConfigSnapshot snapshot) throws IOException {
-        applyRemote(fromRemoteConfig(snapshot.getData()));
+        applyRemote(copy(snapshot.getData()));
     }
 
     @Override
     protected void onConfigMissing(String configName) throws IOException {
-        uploadConfig(toRemoteConfig(synchronizedSnapshot()));
+        uploadConfig(synchronizedSnapshot());
     }
 
-    static JSONObject toRemoteConfig(JSONObject local) {
-        JSONObject remote = copy(local);
-        if (local != null && local.containsKey(MESSAGE_PUSH_ENABLED)) {
-            JSONObject message = object(remote.get("message"));
-            JSONObject push = object(message.get("push"));
-            push.put("enabled", copyValue(local.get(MESSAGE_PUSH_ENABLED)));
-            message.put("push", push);
-            remote.put("message", message);
+    private static boolean migrateLegacySyncKeys(JSONObject target) {
+        if (target == null) return false;
+        boolean changed = false;
+        changed |= migrateLegacyKey(target, LEGACY_MESSAGE_PUSH_ENABLED, MESSAGE_PUSH_ENABLED);
+        changed |= migrateLegacyKey(target, LEGACY_BACKGROUND_HOOK_ENABLED, BACKGROUND_HOOK_ENABLED);
+        return changed;
+    }
+
+    private static boolean migrateLegacyKey(JSONObject target, String legacyKey, String currentKey) {
+        if (!target.containsKey(legacyKey)) return false;
+        if (!target.containsKey(currentKey)) {
+            target.put(currentKey, copyValue(target.get(legacyKey)));
         }
-        remote.remove(MESSAGE_PUSH_ENABLED);
-        return remote;
-    }
-
-    static JSONObject fromRemoteConfig(JSONObject remote) {
-        JSONObject local = copy(remote);
-        JSONObject message = object(remote == null ? null : remote.get("message"));
-        JSONObject push = object(message.get("push"));
-        if (push.containsKey("enabled")) local.put(MESSAGE_PUSH_ENABLED, copyValue(push.get("enabled")));
-        local.remove("message");
-        return local;
+        target.remove(legacyKey);
+        return true;
     }
 
     private static String remoteConfigName(JSONObject value) {
         return null;
-    }
-
-    private static JSONObject object(Object value) {
-        if (value instanceof JSONObject) return copy((JSONObject) value);
-        if (value == null) return new JSONObject(true);
-        try {
-            return JSON.parseObject(JSON.toJSONString(value));
-        } catch (RuntimeException ignored) {
-            return new JSONObject(true);
-        }
     }
 
     private static boolean blank(String value) {
@@ -261,6 +248,9 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
             config = JSON.parseObject(new String(
                     Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8));
             config = config == null ? new JSONObject(true) : config;
+            if (migrateLegacySyncKeys(config)) {
+                writeAtomically(config);
+            }
             refreshCaches(config);
             return config;
         } catch (Exception e) {

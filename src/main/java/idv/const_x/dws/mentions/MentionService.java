@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 public class MentionService {
@@ -598,19 +599,23 @@ public class MentionService {
     }
 
     public synchronized List<MentionMessage> drainMessages(List<MentionMessage> source) {
-        return drainMatchingMessages(source, false);
+        return drainMatchingMessages(source, message -> true);
     }
 
     public synchronized List<MentionMessage> drainViewedMessages(List<MentionMessage> source) {
-        return drainMatchingMessages(source, true);
+        return drainMatchingMessages(source, MentionMessage::isViewed);
     }
 
-    private List<MentionMessage> drainMatchingMessages(List<MentionMessage> source, boolean viewedOnly) {
+    public synchronized List<MentionMessage> drainViewedOrRepliedMessages(List<MentionMessage> source) {
+        return drainMatchingMessages(source, message -> message.isViewed() || message.isReplied());
+    }
+
+    private List<MentionMessage> drainMatchingMessages(List<MentionMessage> source, Predicate<MentionMessage> matcher) {
         List<MentionMessage> messages = new ArrayList<MentionMessage>();
         if (source == null) return messages;
         for (MentionMessage message : source) {
             if (message == null || message.isPinned()) continue;
-            if (viewedOnly && !message.isViewed()) continue;
+            if (!matcher.test(message)) continue;
             messages.add(message);
             acknowledged.put(message.getMessageId(), Boolean.TRUE);
             unReads.remove(message.getMessageId());

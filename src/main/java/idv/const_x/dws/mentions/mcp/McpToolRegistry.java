@@ -83,7 +83,7 @@ public class McpToolRegistry {
 
         register(map,
                 "mentionPushSet",
-                "设置本地钉钉消息提醒的重要消息后台推送开关（message.push.enabled）。",
+                "设置本地钉钉消息提醒的重要消息后台推送开关（messagePushEnabled）。",
                 pushSetSchema(),
                 handler::setMessagePushEnabled);
 
