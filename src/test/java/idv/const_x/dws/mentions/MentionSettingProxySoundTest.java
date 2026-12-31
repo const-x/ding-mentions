@@ -7,6 +7,7 @@ import org.junit.Test;
 
 import java.nio.file.Files;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -26,16 +27,30 @@ public class MentionSettingProxySoundTest {
     }
 
     @Test
-    public void soundIsOffByDefaultAndLocalSettingSurvivesRemoteRefresh() throws Exception {
+    public void placeConfigSurvivesRemoteRefreshWhileOtherKeysSynchronize() throws Exception {
         MentionSettingProxy settings = new MentionSettingProxy();
         assertFalse(settings.isImportantSoundEnabled());
 
         JSONObject config = settings.read();
         config.put(MentionSettingProxy.IMPORTANT_SOUND_ENABLED, true);
+        config.put("mainWindowX", 120);
+        config.put("mainWindowY", 80);
+        config.put("focusX", 300);
         settings.write(config);
 
-        assertTrue(new MentionSettingProxy().isImportantSoundEnabled());
+        MentionSettingProxy reloaded = new MentionSettingProxy();
+        assertTrue(reloaded.isImportantSoundEnabled());
+        JSONObject migrated = reloaded.read();
+        assertFalse(migrated.containsKey("mainWindowX"));
+        assertEquals(120, migrated.getJSONObject(MentionSettingProxy.PLACE_KEY).getIntValue("mainWindowX"));
+        assertEquals(300, migrated.getJSONObject(MentionSettingProxy.PLACE_KEY).getIntValue("focusX"));
+
+        JSONObject snapshot = reloaded.synchronizedSnapshot();
+        assertTrue(snapshot.getBooleanValue(MentionSettingProxy.IMPORTANT_SOUND_ENABLED));
+        assertFalse(snapshot.containsKey(MentionSettingProxy.PLACE_KEY));
+
         settings.applyRemote(new JSONObject());
-        assertTrue(settings.isImportantSoundEnabled());
+        assertFalse(settings.isImportantSoundEnabled());
+        assertEquals(120, settings.read().getJSONObject(MentionSettingProxy.PLACE_KEY).getIntValue("mainWindowX"));
     }
 }
