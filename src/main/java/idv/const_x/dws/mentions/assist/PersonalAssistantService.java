@@ -2,7 +2,6 @@ package idv.const_x.dws.mentions.assist;
 
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import idv.const_x.console.io.ConsoleIOProxy;
 import idv.const_x.dws.mentions.DwsJson;
 import idv.const_x.dws.mentions.MentionMessage;
 import idv.const_x.dws.mentions.MentionService;
@@ -18,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -39,6 +39,8 @@ public class PersonalAssistantService {
 
     private final MentionService mentionService;
     private final MentionSettingProxy settingProxy;
+    private volatile DingTalkWebhookClient webhookClient;
+    private final DingTalkConsoleAdapter consoleAdapter;
     private final List<IAssistantMessageHandler> messageHandlers = new CopyOnWriteArrayList<IAssistantMessageHandler>();
     private final IAssistantMessageHandler defaultMessageHandler = new IAssistantMessageHandler() {
         @Override
@@ -52,8 +54,12 @@ public class PersonalAssistantService {
         }
 
         @Override
-        public void handle(MentionMessage message, MentionService service, ConsoleIOProxy console) {
-            replyText(message, service, console, buildDefaultReplyText());
+        public void handle(MentionMessage message, MentionService service, IOProxy console) {
+            if (console != null) {
+                console.println(buildDefaultReplyText());
+            } else {
+                sendWebhookReply(message, null, buildDefaultReplyText());
+            }
         }
     };
     private final Map<String, Boolean> handledMessageIds = new FifoCacheMap<String, Boolean>(1000);
@@ -62,23 +68,51 @@ public class PersonalAssistantService {
         thread.setDaemon(true);
         return thread;
     });
+    private final ExecutorService replyExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "personal-assistant-webhook-reply");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final Object pollLock = new Object();
 
     private volatile ScheduledFuture<?> pollingTask;
-    private volatile ConsoleIOProxy activeConsole;
-    private Long lastPollTime;
+    private volatile IOProxy activeConsole;
+    private volatile Long lastPollTime;
     private String lastTargetKey;
 
     public PersonalAssistantService(MentionService mentionService, MentionSettingProxy settingProxy) {
+        this(mentionService, settingProxy, new DingTalkWebhookClient(),
+                DingTalkConsoleAdapter.DEFAULT_INTERACTION_TIMEOUT_MILLIS);
+    }
+
+    PersonalAssistantService(MentionService mentionService, MentionSettingProxy settingProxy,
+                             DingTalkWebhookClient webhookClient, long interactionTimeoutMillis) {
         if (mentionService == null) {
             throw new IllegalArgumentException("mentionService must not be null");
         }
         if (settingProxy == null) {
             throw new IllegalArgumentException("settingProxy must not be null");
         }
+        if (webhookClient == null) {
+            throw new IllegalArgumentException("webhookClient must not be null");
+        }
         this.mentionService = mentionService;
         this.settingProxy = settingProxy;
+        this.webhookClient = webhookClient;
+        this.consoleAdapter = new DingTalkConsoleAdapter(new DingTalkConsoleAdapter.ReplySender() {
+            @Override
+            public void sendReply(MentionMessage message, String text) {
+                sendWebhookReply(message, activeConsole, text);
+            }
+        }, interactionTimeoutMillis);
         registerHandler(new HelloAssistantMessageHandler());
+    }
+
+    void setWebhookClient(DingTalkWebhookClient webhookClient) {
+        if (webhookClient == null) {
+            throw new IllegalArgumentException("webhookClient must not be null");
+        }
+        this.webhookClient = webhookClient;
     }
 
     public void registerHandler(IAssistantMessageHandler handler) {
@@ -109,14 +143,14 @@ public class PersonalAssistantService {
         }
         if (changedKeys.contains(MentionSettingProxy.PERSONAL_ASSISTANT_KEY)
                 || (changedKeys.contains("pollingIntervalSeconds") && pollingTask != null)) {
-            ConsoleIOProxy console = activeConsole;
+            IOProxy console = activeConsole;
             if (console != null) {
                 startPolling(console);
             }
         }
     }
 
-    public synchronized void startPolling(final ConsoleIOProxy console) {
+    public synchronized void startPolling(final IOProxy console) {
         if (console == null) {
             throw new IllegalArgumentException("console must not be null");
         }
@@ -149,7 +183,7 @@ public class PersonalAssistantService {
         return pollingTask != null && !pollingTask.isCancelled();
     }
 
-    public void pollMessages(ConsoleIOProxy console) {
+    public void pollMessages(IOProxy console) {
         synchronized (pollLock) {
             pollMessages(console, System.currentTimeMillis());
         }
@@ -157,10 +191,12 @@ public class PersonalAssistantService {
 
     public void close() {
         stopPolling();
+        consoleAdapter.close();
         pollingExecutor.shutdownNow();
+        replyExecutor.shutdownNow();
     }
 
-    private void pollMessages(ConsoleIOProxy console, long pollWindowEndMillis) {
+    private void pollMessages(IOProxy console, long pollWindowEndMillis) {
         if (!mentionService.isCliReady()) {
             return;
         }
@@ -182,20 +218,22 @@ public class PersonalAssistantService {
             }
 
             DwsJson.UnreadConversation targetConversation =
-                    mentionService.resolveAssistantGroup(console, conversationName);
+                    mentionService.resolveAssistantGroup(conversationName);
             Date listEnd = new Date(pollWindowEndMillis + 500L);
             JSONArray items = mentionService.searchConversationMessages(
-                    console, targetConversation, listEnd, MESSAGE_FETCH_LIMIT);
+                    targetConversation, listEnd, MESSAGE_FETCH_LIMIT);
             console.info(" ==== 开始轮询个人助理消息:" + listEnd + " ==== ");
+            long baselinePollMillis = (pollWindowEndMillis / 1000L) * 1000L - 1L;
             if (items == null || items.isEmpty()) {
                 if (lastPollTime == null) {
-                    lastPollTime = pollWindowEndMillis;
+                    lastPollTime = baselinePollMillis;
                 }
                 return;
             }
 
             boolean initializing = lastPollTime == null;
-            long latestSeenTime = initializing ? pollWindowEndMillis : lastPollTime;
+            long minTimeMillis = initializing ? 0L : Math.max(0L, lastPollTime - 1000L);
+            long latestSeenTime = initializing ? baselinePollMillis : lastPollTime;
             List<MentionMessage> matchedMessages = new ArrayList<MentionMessage>();
             for (Object item : items) {
                 if (!(item instanceof JSONObject)) {
@@ -214,6 +252,9 @@ public class PersonalAssistantService {
                 }
                 MentionMessage message = DwsJson.message(raw);
                 long sendMillis = message.getSendTime() == null ? 0L : message.getSendTime().getTime();
+                if (!initializing && sendMillis > 0L && sendMillis < minTimeMillis) {
+                    continue;
+                }
                 if (sendMillis > latestSeenTime) {
                     latestSeenTime = sendMillis;
                 }
@@ -221,7 +262,7 @@ public class PersonalAssistantService {
                 if (initializing) {
                     continue;
                 }
-                if (lastPollTime != null && sendMillis > 0L && sendMillis <= lastPollTime) {
+                if (isRobotMessage(raw, botName)) {
                     continue;
                 }
                 if (matchesBotMention(message, botName)) {
@@ -229,6 +270,12 @@ public class PersonalAssistantService {
                 }
             }
             lastPollTime = latestSeenTime;
+
+            matchedMessages.sort((left, right) -> {
+                long leftTime = left.getSendTime() == null ? 0L : left.getSendTime().getTime();
+                long rightTime = right.getSendTime() == null ? 0L : right.getSendTime().getTime();
+                return Long.compare(leftTime, rightTime);
+            });
 
             for (MentionMessage message : matchedMessages) {
                 try {
@@ -246,39 +293,102 @@ public class PersonalAssistantService {
         }
     }
 
-    public void handle(MentionMessage message, MentionService service, ConsoleIOProxy console) {
+    public void handle(MentionMessage message, MentionService service, IOProxy console) {
         if (message == null || service == null || !message.supportsReply()) {
+            return;
+        }
+        recordReceivedMessageTime(message);
+        if (console != null) {
+            this.activeConsole = console;
+        }
+        String botName = "";
+        try {
+            botName = settingProxy.getPersonalAssistantBotName();
+        } catch (IOException ignored) {
+        }
+        if (consoleAdapter.tryDeliverInput(message, botName)) {
             return;
         }
         String text = message.getText();
         for (IAssistantMessageHandler handler : messageHandlers) {
             String keyword = handler.getKeyword();
             if (!isBlank(keyword) && text != null && text.contains(keyword.trim())) {
-                handler.handle(message, service, console);
+                consoleAdapter.execute(handler, message, service, console);
                 return;
             }
         }
-        defaultMessageHandler.handle(message, service, console);
+        consoleAdapter.execute(defaultMessageHandler, message, service, console);
     }
 
-    static void replyText(MentionMessage message, MentionService service, ConsoleIOProxy console, String text) {
-        if (message == null || service == null || !message.supportsReply() || isBlank(text)) {
+    static void replyText(MentionMessage message, MentionService service, IOProxy console, String text) {
+        if (service == null || service.getPersonalAssistantService() == null) {
             return;
         }
-        boolean group = !message.isSingleChat();
-        String target = group ? message.getConversationId() : message.getSenderOpenDingTalkId();
-        if (target == null || target.trim().isEmpty()) {
+        service.getPersonalAssistantService().sendWebhookReply(message, console, text);
+    }
+
+    void sendWebhookReply(final MentionMessage message, final IOProxy console, final String text) {
+        if (message == null || !message.supportsReply() || isBlank(text)) {
             return;
         }
-        String senderId = message.getSenderOpenDingTalkId();
-        List<String> atIds = group && senderId != null && !senderId.trim().isEmpty()
-                ? Collections.singletonList(senderId)
-                : Collections.<String>emptyList();
-        service.sendTextInBackground(console, group, target, atIds, text, error -> {
-            if (error != null && console != null) {
-                console.error("个人助理回复消息失败: " + error.getMessage());
+        final String webhookUrl;
+        final String webhookSecret;
+        try {
+            webhookUrl = settingProxy.getPersonalAssistantWebhookUrl();
+            webhookSecret = settingProxy.getPersonalAssistantWebhookSecret();
+        } catch (IOException e) {
+            if (console != null) {
+                console.error("读取个人助理 Webhook 配置失败: " + e.getMessage());
+            }
+            return;
+        }
+        if (isBlank(webhookUrl)) {
+            if (console != null) {
+                console.error("个人助理回复失败: 机器人 Webhook 地址未配置");
+            }
+            return;
+        }
+        final boolean group = !message.isSingleChat();
+        final String senderId = message.getSenderOpenDingTalkId();
+        replyExecutor.execute(() -> {
+            try {
+                String atId = null;
+                List<String> atIds = Collections.emptyList();
+                if (group && !isBlank(senderId)) {
+                    String resolvedUserId = mentionService.resolveUserIdByOpenDingTalkId(senderId);
+                    atId = !isBlank(resolvedUserId) ? resolvedUserId : senderId.trim();
+                    atIds = Collections.singletonList(atId);
+                }
+                String formattedText = formatReplyContent(message, atId, text);
+                webhookClient.sendText(webhookUrl, webhookSecret, formattedText, atIds);
+            } catch (Exception e) {
+                if (console != null) {
+                    console.error("个人助理 Webhook 回复消息失败: " + e.getMessage());
+                }
             }
         });
+    }
+
+    static String formatReplyContent(MentionMessage message, String atId, String replyText) {
+        StringBuilder builder = new StringBuilder();
+        if (message != null && !isBlank(message.getText())) {
+            String senderLabel = isBlank(message.getSenderName()) ? "消息" : message.getSenderName().trim();
+            String quote = message.getText().replace("\r\n", " ").replace('\n', ' ').trim();
+            if (quote.length() > 80) {
+                quote = quote.substring(0, 80) + "...";
+            }
+            builder.append("> ").append(senderLabel).append(": ").append(quote).append('\n');
+        }
+        if (!isBlank(atId)) {
+            String mentionToken = "@" + atId.trim();
+            if (replyText == null || !replyText.contains(mentionToken)) {
+                builder.append(mentionToken).append(' ');
+            }
+        }
+        if (replyText != null) {
+            builder.append(replyText);
+        }
+        return builder.toString();
     }
 
     private String buildDefaultReplyText() {
@@ -305,15 +415,51 @@ public class PersonalAssistantService {
         try {
             return settingProxy.isPersonalAssistantEnabled()
                     && !isBlank(settingProxy.getPersonalAssistantConversationName())
-                    && !isBlank(settingProxy.getPersonalAssistantBotName());
+                    && !isBlank(settingProxy.getPersonalAssistantBotName())
+                    && !isBlank(settingProxy.getPersonalAssistantWebhookUrl());
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    private void recordReceivedMessageTime(MentionMessage message) {
+        if (message == null || message.getSendTime() == null) {
+            return;
+        }
+        long sendMillis = message.getSendTime().getTime();
+        if (sendMillis <= 0L) {
+            return;
+        }
+        Long current = lastPollTime;
+        if (current == null || sendMillis > current) {
+            lastPollTime = sendMillis;
         }
     }
 
     private void resetPollCursor() {
         lastPollTime = null;
         lastTargetKey = null;
+    }
+
+    private static boolean isRobotMessage(JSONObject raw, String botName) {
+        if (raw == null) {
+            return false;
+        }
+        String senderType = raw.getString("senderType");
+        String sendType = raw.getString("sendType");
+        if ("robot".equalsIgnoreCase(senderType) || "robot".equalsIgnoreCase(sendType)) {
+            return true;
+        }
+        if (!isBlank(botName)) {
+            String sender = raw.getString("senderName");
+            if (isBlank(sender)) {
+                sender = raw.getString("sender");
+            }
+            if (botName.trim().equals(sender == null ? null : sender.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean matchesBotMention(MentionMessage message, String botName) {
