@@ -169,8 +169,8 @@ public class MentionFrame extends JFrame {
     private final JLabel focusPausedLabel = new JLabel("");
     private final JButton focusStart = new JButton("开始轮询");
     private final JButton focusClearRead = new JButton("清空已读");
-    private final JButton focusMarkIgnoredRead = new JButton("已读忽略");
-    private final JButton focusMarkAllRead = new JButton("已读所有");
+    private final JButton focusMarkIgnoredRead = new JButton("清空忽略");
+    private final JButton focusMarkAllRead = new JButton("清空所有");
     private final JButton focusCloseApp = new JButton("X");
     private final JPanel focusImportantContent = new JPanel(new BorderLayout(0, 6));
     private final JLabel focusImportantTitle = new JLabel();

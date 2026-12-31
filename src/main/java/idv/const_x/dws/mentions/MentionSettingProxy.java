@@ -26,7 +26,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class MentionSettingProxy extends RemoteConfigConsumer {
-    public static final String MESSAGE_PUSH_ENABLED = "messagePushEnabled";
+    private static final String MESSAGE_PUSH_ENABLED = "message.push.enabled";
     private static final String REMOTE_CONFIG_NAME_PREFIX = "mention-config";
     public static final String IMPORTANT_SOUND_ENABLED = "important.sound.enabled";
     public static final String BACKGROUND_HOOK_ENABLED = "backgroundHookEnabled";
