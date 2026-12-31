@@ -1,6 +1,5 @@
 package idv.const_x.dws.mentions.assist;
 
-import idv.const_x.console.io.ConsoleIOProxy;
 import idv.const_x.dws.mentions.MentionMessage;
 import idv.const_x.dws.mentions.MentionService;
 
@@ -21,5 +20,5 @@ public interface IAssistantMessageHandler {
     /**
      * 执行消息处理逻辑。
      */
-    void handle(MentionMessage message, MentionService service, ConsoleIOProxy console);
+    void handle(MentionMessage message, MentionService service, IOProxy console);
 }

@@ -148,6 +148,8 @@ public class MentionFrame extends JFrame {
     private final JCheckBox personalAssistantEnabled = new JCheckBox("是否启动个人助理");
     private final JTextField personalAssistantConversationName = new JTextField(120);
     private final JTextField personalAssistantBotName = new JTextField(120);
+    private final JTextField personalAssistantWebhookUrl = new JTextField(120);
+    private final JTextField personalAssistantWebhookSecret = new JTextField(120);
     private final JLabel status = new JLabel("未启动");
     private final JButton start = new JButton("开始轮询");
     private final JButton refresh = new JButton("立即刷新");
@@ -1375,7 +1377,9 @@ public class MentionFrame extends JFrame {
         int row = 0;
         addGroupFullRow(group, row++, personalAssistantEnabled);
         addGroupFormRow(group, row++, "个人助理监听群聊", personalAssistantConversationName);
-        addGroupFormRow(group, row, "个人助理机器人名称", personalAssistantBotName);
+        addGroupFormRow(group, row++, "个人助理机器人名称", personalAssistantBotName);
+        addGroupFormRow(group, row++, "机器人 Webhook 地址", personalAssistantWebhookUrl);
+        addGroupFormRow(group, row, "机器人加签秘钥", personalAssistantWebhookSecret);
         return group;
     }
 
@@ -2799,11 +2803,12 @@ public class MentionFrame extends JFrame {
             wechatEnvId.setText(configValue(config, "wechat.app.envId", ""));
             listenGroupMention.setSelected(config.getBooleanValue("listenGroupMention"));
             importantSoundEnabled.setSelected(config.getBooleanValue(MentionSettingProxy.IMPORTANT_SOUND_ENABLED));
-            focusX = config.containsKey("focusX") ? config.getIntValue("focusX") : -1;
-            focusY = config.containsKey("focusY") ? config.getIntValue("focusY") : -1;
+            JSONObject place = config.getJSONObject(MentionSettingProxy.PLACE_KEY);
+            focusX = place != null && place.containsKey("focusX") ? place.getIntValue("focusX") : -1;
+            focusY = place != null && place.containsKey("focusY") ? place.getIntValue("focusY") : -1;
             savedFocusX = focusX;
             savedFocusY = focusY;
-            focusLocationSaved = config.containsKey("focusX") && config.containsKey("focusY");
+            focusLocationSaved = place != null && place.containsKey("focusX") && place.containsKey("focusY");
             restoreWindowBounds(this, "main", 1000, 650, 1000, 480);
         } catch (Exception e) { status.setText("配置读取失败: " + e.getMessage()); }
     }
@@ -2827,6 +2832,10 @@ public class MentionFrame extends JFrame {
                 : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY, ""));
         personalAssistantBotName.setText(assistantConfig == null ? ""
                 : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_BOT_NAME_KEY, ""));
+        personalAssistantWebhookUrl.setText(assistantConfig == null ? ""
+                : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_WEBHOOK_URL_KEY, ""));
+        personalAssistantWebhookSecret.setText(assistantConfig == null ? ""
+                : configValue(assistantConfig, MentionSettingProxy.PERSONAL_ASSISTANT_WEBHOOK_SECRET_KEY, ""));
     }
 
     private void onConfigChange(JSONObject config, Set<String> changedKeys, MentionSettingProxy.ChangeOrigin origin) {
@@ -2919,13 +2928,18 @@ public class MentionFrame extends JFrame {
         boolean assistantEnabled = personalAssistantEnabled.isSelected();
         String assistantConversation = personalAssistantConversationName.getText().trim();
         String assistantBot = personalAssistantBotName.getText().trim();
-        if (!assistantEnabled && assistantConversation.isEmpty() && assistantBot.isEmpty()) {
+        String assistantWebhookUrl = personalAssistantWebhookUrl.getText().trim();
+        String assistantWebhookSecret = personalAssistantWebhookSecret.getText().trim();
+        if (!assistantEnabled && assistantConversation.isEmpty() && assistantBot.isEmpty()
+                && assistantWebhookUrl.isEmpty() && assistantWebhookSecret.isEmpty()) {
             config.remove(MentionSettingProxy.PERSONAL_ASSISTANT_KEY);
         } else {
             JSONObject assistantConfig = new JSONObject(true);
             assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_ENABLED_KEY, assistantEnabled);
             assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY, assistantConversation);
             assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_BOT_NAME_KEY, assistantBot);
+            assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_WEBHOOK_URL_KEY, assistantWebhookUrl);
+            assistantConfig.put(MentionSettingProxy.PERSONAL_ASSISTANT_WEBHOOK_SECRET_KEY, assistantWebhookSecret);
             config.put(MentionSettingProxy.PERSONAL_ASSISTANT_KEY, assistantConfig);
         }
         String portText = mcpPort.getText().trim();
@@ -3468,8 +3482,9 @@ public class MentionFrame extends JFrame {
     private void saveFocusLocationIfChanged() {
         if (Math.abs(focusX - savedFocusX) <= 20 && Math.abs(focusY - savedFocusY) <= 20) return;
         JSONObject config = existingConfig();
-        config.put("focusX", focusX);
-        config.put("focusY", focusY);
+        JSONObject place = getOrCreatePlace(config);
+        place.put("focusX", focusX);
+        place.put("focusY", focusY);
         try {
             settingProxy.write(config);
             savedFocusX = focusX;
@@ -3486,29 +3501,40 @@ public class MentionFrame extends JFrame {
         }
     }
 
+    private static JSONObject getOrCreatePlace(JSONObject config) {
+        JSONObject place = config.getJSONObject(MentionSettingProxy.PLACE_KEY);
+        if (place == null) {
+            place = new JSONObject(true);
+            config.put(MentionSettingProxy.PLACE_KEY, place);
+        }
+        return place;
+    }
+
     private boolean restoreWindowBounds(Window window, String key, int defaultWidth, int defaultHeight,
                                         int minimumWidth, int minimumHeight) {
-        JSONObject config = existingConfig();
+        JSONObject place = existingConfig().getJSONObject(MentionSettingProxy.PLACE_KEY);
+        if (place == null) return false;
         String prefix = key + "Window";
         String xKey = prefix + "X";
         String yKey = prefix + "Y";
         String widthKey = prefix + "Width";
         String heightKey = prefix + "Height";
-        if (!config.containsKey(xKey) || !config.containsKey(yKey)
-                || !config.containsKey(widthKey) || !config.containsKey(heightKey)) return false;
-        int width = Math.max(minimumWidth, config.getIntValue(widthKey));
-        int height = Math.max(minimumHeight, config.getIntValue(heightKey));
-        window.setBounds(config.getIntValue(xKey), config.getIntValue(yKey), width, height);
+        if (!place.containsKey(xKey) || !place.containsKey(yKey)
+                || !place.containsKey(widthKey) || !place.containsKey(heightKey)) return false;
+        int width = Math.max(minimumWidth, place.getIntValue(widthKey));
+        int height = Math.max(minimumHeight, place.getIntValue(heightKey));
+        window.setBounds(place.getIntValue(xKey), place.getIntValue(yKey), width, height);
         return true;
     }
 
     private void saveWindowBounds(String key, Window window) {
         JSONObject config = existingConfig();
+        JSONObject place = getOrCreatePlace(config);
         String prefix = key + "Window";
-        config.put(prefix + "X", window.getX());
-        config.put(prefix + "Y", window.getY());
-        config.put(prefix + "Width", window.getWidth());
-        config.put(prefix + "Height", window.getHeight());
+        place.put(prefix + "X", window.getX());
+        place.put(prefix + "Y", window.getY());
+        place.put(prefix + "Width", window.getWidth());
+        place.put(prefix + "Height", window.getHeight());
         try {
             settingProxy.write(config);
         } catch (Throwable e) {

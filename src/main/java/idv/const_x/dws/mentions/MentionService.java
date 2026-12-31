@@ -7,6 +7,7 @@ import idv.const_x.utils.DateUtils;
 import idv.const_x.utils.FifoCacheMap;
 import idv.const_x.utils.ActiveCacheMap;
 import idv.const_x.dws.mentions.assist.IAssistantMessageHandler;
+import idv.const_x.dws.mentions.assist.IOProxy;
 import idv.const_x.dws.mentions.assist.PersonalAssistantService;
 import idv.const_x.dws.mentions.push.MessagePushService;
 import idv.const_x.dws.mentions.wechat.WechatCloudFunctionClient;
@@ -57,6 +58,7 @@ public class MentionService {
     private final WechatMessagePushSender wechatMessagePushSender;
     private final WechatCloudFunctionClient wechatCloudFunctionClient;
     private final PersonalAssistantService personalAssistantService;
+    private final Map<String, String> userIdByOpenDingTalkIdCache = new ConcurrentHashMap<String, String>();
     private final MentionSettingProxy.ConfigChangeListener configChangeListener;
     private Date lastQueryEnd;
     private String currentUserName;
@@ -305,6 +307,10 @@ public class MentionService {
         return cli != null;
     }
 
+    public DwsJson.UnreadConversation resolveAssistantGroup(String conversationName) throws Exception {
+        return resolveAssistantGroup(ConsoleIOProxy.getInstance(), conversationName);
+    }
+
     public DwsJson.UnreadConversation resolveAssistantGroup(ConsoleIOProxy console, String conversationName)
             throws Exception {
         if (conversationName.startsWith("cid")) {
@@ -313,6 +319,11 @@ public class MentionService {
         ResolvedGroup resolved = resolveGroup(console, resolveCurrentProfile(), conversationName, false);
         String groupTitle = isBlank(resolved.name) ? conversationName : resolved.name;
         return new DwsJson.UnreadConversation(resolved.conversationId, groupTitle, Boolean.FALSE, null, null, null);
+    }
+
+    public JSONArray searchConversationMessages(DwsJson.UnreadConversation conversation,
+                                              Date listEnd, int limit) throws Exception {
+        return searchConversationMessages(ConsoleIOProxy.getInstance(), conversation, listEnd, limit);
     }
 
     public JSONArray searchConversationMessages(ConsoleIOProxy console, DwsJson.UnreadConversation conversation,
@@ -324,6 +335,35 @@ public class MentionService {
         return DwsJson.items(root);
     }
 
+    public String resolveUserIdByOpenDingTalkId(String openDingTalkId) {
+        return resolveUserIdByOpenDingTalkId(ConsoleIOProxy.getInstance(), openDingTalkId);
+    }
+
+    public String resolveUserIdByOpenDingTalkId(ConsoleIOProxy console, String openDingTalkId) {
+        if (isBlank(openDingTalkId) || cli == null) {
+            return null;
+        }
+        String key = openDingTalkId.trim();
+        String cached = userIdByOpenDingTalkIdCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            String userId = cli.resolveUserIdByOpenDingTalkId(
+                    console != null ? console : ConsoleIOProxy.getInstance(), key);
+            if (!isBlank(userId)) {
+                String trimmed = userId.trim();
+                userIdByOpenDingTalkIdCache.put(key, trimmed);
+                return trimmed;
+            }
+        } catch (Exception e) {
+            if (console != null) {
+                console.warning("解析发送者 userId 失败(" + key + "): " + e.getMessage());
+            }
+        }
+        return null;
+    }
+
     public void registerMessageHandler(IAssistantMessageHandler handler) {
         personalAssistantService.registerHandler(handler);
     }
@@ -333,7 +373,7 @@ public class MentionService {
     }
 
     public void startPersonalAssistantPolling(final ConsoleIOProxy console) {
-        personalAssistantService.startPolling(console);
+        personalAssistantService.startPolling(toAssistantIoProxy(console));
     }
 
     public void stopPersonalAssistantPolling() {
@@ -345,7 +385,11 @@ public class MentionService {
     }
 
     public void pollPersonalAssistantMessages(ConsoleIOProxy console) {
-        personalAssistantService.pollMessages(console);
+        personalAssistantService.pollMessages(toAssistantIoProxy(console));
+    }
+
+    private static IOProxy toAssistantIoProxy(ConsoleIOProxy console) {
+        return console == null ? null : IOProxy.getInstance("UTF-8", console.getOut(), console.getErr());
     }
 
     private synchronized boolean hasDisplayedUnreadDingMessage() {
