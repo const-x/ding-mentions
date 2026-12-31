@@ -32,16 +32,22 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     private static final String LEGACY_MESSAGE_PUSH_ENABLED = "message.push.enabled";
     private static final String LEGACY_BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
     public static final String MCP_PORT_KEY = MentionMcpHttpServer.PORT_CONFIG_KEY;
+    public static final String PLACE_KEY = "place";
     public static final String PERSONAL_ASSISTANT_KEY = "personalAssistant";
     public static final String PERSONAL_ASSISTANT_ENABLED_KEY = "enabled";
     public static final String PERSONAL_ASSISTANT_CONVERSATION_NAME_KEY = "conversationName";
     public static final String PERSONAL_ASSISTANT_BOT_NAME_KEY = "botName";
+    public static final String PERSONAL_ASSISTANT_WEBHOOK_URL_KEY = "webhookUrl";
+    public static final String PERSONAL_ASSISTANT_WEBHOOK_SECRET_KEY = "webhookSecret";
 
-    public static final Set<String> SYNC_KEYS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
-            "importent", "ignores", MESSAGE_PUSH_ENABLED, "unreadConversationNames",
-            "atUserName", "quickSendPlans", "profile",
-            "pollingIntervalSeconds", BACKGROUND_HOOK_ENABLED, MCP_PORT_KEY, PERSONAL_ASSISTANT_KEY
-    )));
+    public static final Set<String> NON_SYNC_KEYS = Collections.unmodifiableSet(
+            new LinkedHashSet<String>(Collections.singletonList(PLACE_KEY)));
+    private static final List<String> LEGACY_PLACE_KEYS = Arrays.asList(
+            "focusX", "focusY",
+            "mainWindowX", "mainWindowY", "mainWindowWidth", "mainWindowHeight",
+            "configurationWindowX", "configurationWindowY", "configurationWindowWidth", "configurationWindowHeight",
+            "logsWindowX", "logsWindowY", "logsWindowWidth", "logsWindowHeight"
+    );
 
     public enum ChangeOrigin { LOCAL, REMOTE, INTERNAL }
 
@@ -98,6 +104,14 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
         return getPersonalAssistantValue(PERSONAL_ASSISTANT_BOT_NAME_KEY);
     }
 
+    public String getPersonalAssistantWebhookUrl() throws IOException {
+        return getPersonalAssistantValue(PERSONAL_ASSISTANT_WEBHOOK_URL_KEY);
+    }
+
+    public String getPersonalAssistantWebhookSecret() throws IOException {
+        return getPersonalAssistantValue(PERSONAL_ASSISTANT_WEBHOOK_SECRET_KEY);
+    }
+
     private String getPersonalAssistantValue(String key) throws IOException {
         JSONObject section = read().getJSONObject(PERSONAL_ASSISTANT_KEY);
         if (section == null) return "";
@@ -133,14 +147,26 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
         commit(merged, ChangeOrigin.INTERNAL);
     }
 
+    public static boolean isSyncKey(String key) {
+        return key != null && !NON_SYNC_KEYS.contains(key);
+    }
+
     public synchronized void applyRemote(JSONObject remoteConfig) throws IOException {
-        JSONObject merged;
-        merged = copy(load());
-        for (String key : SYNC_KEYS) {
-            if (remoteConfig != null && remoteConfig.containsKey(key)) {
-                merged.put(key, copyValue(remoteConfig.get(key)));
-            } else {
-                merged.remove(key);
+        JSONObject merged = copy(load());
+        List<String> keysToRemove = new ArrayList<String>();
+        for (String key : merged.keySet()) {
+            if (isSyncKey(key) && (remoteConfig == null || !remoteConfig.containsKey(key))) {
+                keysToRemove.add(key);
+            }
+        }
+        for (String key : keysToRemove) {
+            merged.remove(key);
+        }
+        if (remoteConfig != null) {
+            for (String key : remoteConfig.keySet()) {
+                if (isSyncKey(key)) {
+                    merged.put(key, copyValue(remoteConfig.get(key)));
+                }
             }
         }
         commit(merged, ChangeOrigin.REMOTE);
@@ -149,8 +175,10 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     public synchronized JSONObject synchronizedSnapshot() throws IOException {
         JSONObject snapshot = new JSONObject(true);
         JSONObject current = load();
-        for (String key : SYNC_KEYS) {
-            if (current.containsKey(key)) snapshot.put(key, copyValue(current.get(key)));
+        for (String key : current.keySet()) {
+            if (isSyncKey(key)) {
+                snapshot.put(key, copyValue(current.get(key)));
+            }
         }
         return snapshot;
     }
@@ -170,6 +198,7 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     private void commit(JSONObject requestedConfig, ChangeOrigin origin) throws IOException {
         JSONObject before;
         JSONObject committed = requestedConfig == null ? new JSONObject(true) : copy(requestedConfig);
+        migrateLegacySyncKeys(committed);
         Set<String> changedKeys;
         JSONObject delta;
         boolean remoteTargetChanged;
@@ -217,11 +246,30 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
         boolean changed = false;
         changed |= migrateLegacyKey(target, LEGACY_MESSAGE_PUSH_ENABLED, MESSAGE_PUSH_ENABLED);
         changed |= migrateLegacyKey(target, LEGACY_BACKGROUND_HOOK_ENABLED, BACKGROUND_HOOK_ENABLED);
+        changed |= migrateLegacyPlaceKeys(target);
+        return changed;
+    }
+
+    private static boolean migrateLegacyPlaceKeys(JSONObject target) {
+        boolean changed = false;
+        JSONObject place = target.getJSONObject(PLACE_KEY);
+        for (String key : LEGACY_PLACE_KEYS) {
+            if (!target.containsKey(key)) continue;
+            if (place == null) {
+                place = new JSONObject(true);
+                target.put(PLACE_KEY, place);
+            }
+            if (!place.containsKey(key)) {
+                place.put(key, copyValue(target.get(key)));
+            }
+            target.remove(key);
+            changed = true;
+        }
         return changed;
     }
 
     private static boolean migrateLegacyKey(JSONObject target, String legacyKey, String currentKey) {
-        if (!target.containsKey(legacyKey)) return false;
+        if (Objects.equals(legacyKey, currentKey) || !target.containsKey(legacyKey)) return false;
         if (!target.containsKey(currentKey)) {
             target.put(currentKey, copyValue(target.get(legacyKey)));
         }
@@ -290,7 +338,11 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
 
     private static JSONObject syncDelta(JSONObject before, JSONObject after) {
         JSONObject delta = new JSONObject(true);
-        for (String key : SYNC_KEYS) {
+        Set<String> allKeys = new LinkedHashSet<String>();
+        allKeys.addAll(before.keySet());
+        allKeys.addAll(after.keySet());
+        for (String key : allKeys) {
+            if (!isSyncKey(key)) continue;
             if (Objects.equals(before.get(key), after.get(key)) && before.containsKey(key) == after.containsKey(key)) continue;
             delta.put(key, after.containsKey(key) ? copyValue(after.get(key)) : null);
         }

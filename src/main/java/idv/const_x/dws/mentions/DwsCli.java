@@ -570,6 +570,27 @@ public class DwsCli {
         }
     }
 
+    protected String resolveUserIdByOpenDingTalkId(ConsoleIOProxy console, String openDingTalkId) throws Exception {
+        if (blank(openDingTalkId)) {
+            return null;
+        }
+        List<Object> args = new ArrayList<Object>();
+        args.add("contact");
+        args.add("user");
+        args.add("get-by-open-dingtalk-id");
+        args.add("--id");
+        args.add(openDingTalkId.trim());
+        JSONObject root = execute(console != null ? console : ConsoleIOProxy.getInstance(), args);
+        if (root == null) {
+            return null;
+        }
+        String userId = root.getString("user_id");
+        if (blank(userId)) {
+            userId = root.getString("userId");
+        }
+        return blank(userId) ? null : userId.trim();
+    }
+
     private static boolean blank(String value) { return value == null || value.trim().isEmpty(); }
 
     private JSONObject execute(ConsoleIOProxy console,List<Object> args) throws Exception {
@@ -777,8 +798,8 @@ public class DwsCli {
     public static void main(String[] args) throws Exception {
         Date queryEnd = new Date();
         Date queryStart = new Date(queryEnd.getTime() - 10 * 60L * 1000L);
-        ConsoleIOProxy consoleIOProxy = ConsoleIOProxy.getInstance();
-        consoleIOProxy.setLevel(ConsoleIOProxy.INFO_LEVEL_DEBUG);
-        System.out.println(new DwsCli("dws").listAllMessages(consoleIOProxy, queryStart, queryEnd).toJSONString());
+        ConsoleIOProxy consoleConsoleIOProxy = ConsoleIOProxy.getInstance();
+        consoleConsoleIOProxy.setLevel(ConsoleIOProxy.INFO_LEVEL_DEBUG);
+        System.out.println(new DwsCli("dws").listAllMessages(consoleConsoleIOProxy, queryStart, queryEnd).toJSONString());
     }
 }
