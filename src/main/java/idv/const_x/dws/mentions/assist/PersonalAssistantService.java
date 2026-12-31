@@ -309,10 +309,10 @@ public class PersonalAssistantService {
         if (consoleAdapter.tryDeliverInput(message, botName)) {
             return;
         }
-        String text = message.getText();
+        String text = DingTalkConsoleAdapter.stripBotMention(message.getText(), botName);
         for (IAssistantMessageHandler handler : messageHandlers) {
             String keyword = handler.getKeyword();
-            if (!isBlank(keyword) && text != null && text.contains(keyword.trim())) {
+            if (!isBlank(keyword) && text != null && text.startsWith(keyword.trim())) {
                 consoleAdapter.execute(handler, message, service, console);
                 return;
             }
