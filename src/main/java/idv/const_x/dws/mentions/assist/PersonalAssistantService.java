@@ -77,7 +77,7 @@ public class PersonalAssistantService {
 
     private volatile ScheduledFuture<?> pollingTask;
     private volatile IOProxy activeConsole;
-    private Long lastPollTime;
+    private volatile Long lastPollTime;
     private String lastTargetKey;
 
     public PersonalAssistantService(MentionService mentionService, MentionSettingProxy settingProxy) {
@@ -232,6 +232,7 @@ public class PersonalAssistantService {
             }
 
             boolean initializing = lastPollTime == null;
+            long minTimeMillis = initializing ? 0L : Math.max(0L, lastPollTime - 1000L);
             long latestSeenTime = initializing ? baselinePollMillis : lastPollTime;
             List<MentionMessage> matchedMessages = new ArrayList<MentionMessage>();
             for (Object item : items) {
@@ -251,6 +252,9 @@ public class PersonalAssistantService {
                 }
                 MentionMessage message = DwsJson.message(raw);
                 long sendMillis = message.getSendTime() == null ? 0L : message.getSendTime().getTime();
+                if (!initializing && sendMillis > 0L && sendMillis < minTimeMillis) {
+                    continue;
+                }
                 if (sendMillis > latestSeenTime) {
                     latestSeenTime = sendMillis;
                 }
@@ -258,7 +262,7 @@ public class PersonalAssistantService {
                 if (initializing) {
                     continue;
                 }
-                if (lastPollTime != null && sendMillis > 0L && sendMillis <= lastPollTime) {
+                if (isRobotMessage(raw, botName)) {
                     continue;
                 }
                 if (matchesBotMention(message, botName)) {
@@ -266,6 +270,12 @@ public class PersonalAssistantService {
                 }
             }
             lastPollTime = latestSeenTime;
+
+            matchedMessages.sort((left, right) -> {
+                long leftTime = left.getSendTime() == null ? 0L : left.getSendTime().getTime();
+                long rightTime = right.getSendTime() == null ? 0L : right.getSendTime().getTime();
+                return Long.compare(leftTime, rightTime);
+            });
 
             for (MentionMessage message : matchedMessages) {
                 try {
@@ -287,6 +297,7 @@ public class PersonalAssistantService {
         if (message == null || service == null || !message.supportsReply()) {
             return;
         }
+        recordReceivedMessageTime(message);
         if (console != null) {
             this.activeConsole = console;
         }
@@ -411,9 +422,44 @@ public class PersonalAssistantService {
         }
     }
 
+    private void recordReceivedMessageTime(MentionMessage message) {
+        if (message == null || message.getSendTime() == null) {
+            return;
+        }
+        long sendMillis = message.getSendTime().getTime();
+        if (sendMillis <= 0L) {
+            return;
+        }
+        Long current = lastPollTime;
+        if (current == null || sendMillis > current) {
+            lastPollTime = sendMillis;
+        }
+    }
+
     private void resetPollCursor() {
         lastPollTime = null;
         lastTargetKey = null;
+    }
+
+    private static boolean isRobotMessage(JSONObject raw, String botName) {
+        if (raw == null) {
+            return false;
+        }
+        String senderType = raw.getString("senderType");
+        String sendType = raw.getString("sendType");
+        if ("robot".equalsIgnoreCase(senderType) || "robot".equalsIgnoreCase(sendType)) {
+            return true;
+        }
+        if (!isBlank(botName)) {
+            String sender = raw.getString("senderName");
+            if (isBlank(sender)) {
+                sender = raw.getString("sender");
+            }
+            if (botName.trim().equals(sender == null ? null : sender.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean matchesBotMention(MentionMessage message, String botName) {

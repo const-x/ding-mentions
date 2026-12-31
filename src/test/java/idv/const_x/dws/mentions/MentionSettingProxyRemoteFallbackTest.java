@@ -166,7 +166,7 @@ public class MentionSettingProxyRemoteFallbackTest {
         config.put(MentionSettingProxy.WECHAT_APP_SECRET_KEY, "secret-123");
         config.put(MentionSettingProxy.WECHAT_ENV_ID_KEY, "env-123");
         config.put(MentionSettingProxy.OPEN_ID_KEY, "open-123");
-        config.put("wechat.app.templateId", "tmpl-123");
+        config.put(MentionSettingProxy.WECHAT_TEMPLATE_ID_KEY, "tmpl-123");
         return config;
     }
 

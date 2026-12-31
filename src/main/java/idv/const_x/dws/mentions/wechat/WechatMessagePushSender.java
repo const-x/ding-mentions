@@ -13,11 +13,11 @@ import java.util.Date;
 import java.util.Locale;
 
 public final class WechatMessagePushSender implements MessagePushSender {
-    private static final String APP_ID = "wechat.app.id";
-    private static final String APP_SECRET = "wechat.app.secret";
-    private static final String OPEN_ID = "wechat.app.openId";
-    private static final String TEMPLATE_ID = "wechat.app.templateId";
-    private static final String ENV_ID = "wechat.app.envId";
+    private static final String APP_ID = MentionSettingProxy.WECHAT_APP_ID_KEY;
+    private static final String APP_SECRET = MentionSettingProxy.WECHAT_APP_SECRET_KEY;
+    private static final String OPEN_ID = MentionSettingProxy.OPEN_ID_KEY;
+    private static final String TEMPLATE_ID = MentionSettingProxy.WECHAT_TEMPLATE_ID_KEY;
+    private static final String ENV_ID = MentionSettingProxy.WECHAT_ENV_ID_KEY;
     private final MentionSettingProxy settingProxy;
     private final WechatCloudFunctionClient cloudFunctionClient;
     private volatile ConsoleIOProxy console;

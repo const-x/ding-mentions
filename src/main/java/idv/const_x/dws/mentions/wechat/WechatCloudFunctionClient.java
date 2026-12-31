@@ -17,11 +17,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 public class WechatCloudFunctionClient {
-    private static final String APP_ID = "wechat.app.id";
-    private static final String APP_SECRET = "wechat.app.secret";
-    private static final String TOKEN = "wechat.app.token";
-    private static final String EXPIRES = "wechat.app.expires";
-    private static final String ENV_ID = "wechat.app.envId";
+    private static final String APP_ID = MentionSettingProxy.WECHAT_APP_ID_KEY;
+    private static final String APP_SECRET = MentionSettingProxy.WECHAT_APP_SECRET_KEY;
+    private static final String TOKEN = MentionSettingProxy.WECHAT_TOKEN_KEY;
+    private static final String EXPIRES = MentionSettingProxy.WECHAT_EXPIRES_KEY;
+    private static final String ENV_ID = MentionSettingProxy.WECHAT_ENV_ID_KEY;
     private static final String OPEN_ID = MentionSettingProxy.OPEN_ID_KEY;
     private static final String ADD_MESSAGE_FUNCTION = "addMessage";
     private static final long TOKEN_REFRESH_GRACE_MILLIS = 60L * 1000L;

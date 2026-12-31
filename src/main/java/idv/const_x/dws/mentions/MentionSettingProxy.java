@@ -28,10 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class MentionSettingProxy extends RemoteConfigConsumer {
     public static final String MESSAGE_PUSH_ENABLED = "messagePushEnabled";
     public static final String REMOTE_CONFIG_NAME_PREFIX = "mention-config";
-    public static final String IMPORTANT_SOUND_ENABLED = "important.sound.enabled";
+    public static final String IMPORTANT_SOUND_ENABLED = "importantSoundEnabled";
     public static final String BACKGROUND_HOOK_ENABLED = "backgroundHookEnabled";
-    private static final String LEGACY_MESSAGE_PUSH_ENABLED = "message.push.enabled";
-    private static final String LEGACY_BACKGROUND_HOOK_ENABLED = "background.hook.enabled";
     public static final String MCP_PORT_KEY = MentionMcpHttpServer.PORT_CONFIG_KEY;
     public static final String PLACE_KEY = "place";
     public static final String PERSONAL_ASSISTANT_KEY = "personalAssistant";
@@ -41,16 +39,17 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
     public static final String PERSONAL_ASSISTANT_WEBHOOK_URL_KEY = "webhookUrl";
     public static final String PERSONAL_ASSISTANT_WEBHOOK_SECRET_KEY = "webhookSecret";
 
-
-    public static final String OPEN_ID_KEY = "wechat.app.openId";
-    public static final String WECHAT_APP_ID_KEY = "wechat.app.id";
-    public static final String WECHAT_APP_SECRET_KEY = "wechat.app.secret";
-    public static final String WECHAT_ENV_ID_KEY = "wechat.app.envId";
+    public static final String OPEN_ID_KEY = "wechatAppOpenId";
+    public static final String WECHAT_APP_ID_KEY = "wechatAppId";
+    public static final String WECHAT_APP_SECRET_KEY = "wechatAppSecret";
+    public static final String WECHAT_ENV_ID_KEY = "wechatAppEnvId";
+    public static final String WECHAT_TEMPLATE_ID_KEY = "wechatAppTemplateId";
+    public static final String WECHAT_TOKEN_KEY = "wechatAppToken";
+    public static final String WECHAT_EXPIRES_KEY = "wechatAppExpires";
     public static final Set<String> REMOTE_SYNC_REQUIRED_KEYS = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Arrays.asList(
                     WECHAT_APP_ID_KEY, WECHAT_APP_SECRET_KEY, WECHAT_ENV_ID_KEY, OPEN_ID_KEY
             )));
-
     public static final Set<String> NON_SYNC_KEYS = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Collections.singletonList(PLACE_KEY)));
     private static final List<String> LEGACY_PLACE_KEYS = Arrays.asList(
@@ -254,11 +253,7 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
 
     private static boolean migrateLegacySyncKeys(JSONObject target) {
         if (target == null) return false;
-        boolean changed = false;
-        changed |= migrateLegacyKey(target, LEGACY_MESSAGE_PUSH_ENABLED, MESSAGE_PUSH_ENABLED);
-        changed |= migrateLegacyKey(target, LEGACY_BACKGROUND_HOOK_ENABLED, BACKGROUND_HOOK_ENABLED);
-        changed |= migrateLegacyPlaceKeys(target);
-        return changed;
+        return migrateLegacyPlaceKeys(target);
     }
 
     private static boolean migrateLegacyPlaceKeys(JSONObject target) {
@@ -277,15 +272,6 @@ public class MentionSettingProxy extends RemoteConfigConsumer {
             changed = true;
         }
         return changed;
-    }
-
-    private static boolean migrateLegacyKey(JSONObject target, String legacyKey, String currentKey) {
-        if (Objects.equals(legacyKey, currentKey) || !target.containsKey(legacyKey)) return false;
-        if (!target.containsKey(currentKey)) {
-            target.put(currentKey, copyValue(target.get(legacyKey)));
-        }
-        target.remove(legacyKey);
-        return true;
     }
 
     private static String remoteConfigName(JSONObject value) {
