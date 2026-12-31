@@ -141,11 +141,16 @@ public class PersonalAssistantHandlerTest {
         assertEquals(Collections.singletonList("cid-own-group"), cli.searchedConversationIds);
         assertTrue(webhookClient.replies.isEmpty());
 
-        // 第二次独立轮询出现普通群消息 + @广播员 新消息
+        // 第二次独立轮询出现普通群消息 + 机器人自身消息 + @广播员 新消息
         webhookClient.replyLatch = new CountDownLatch(1);
         long now = System.currentTimeMillis();
         cli.conversationMessages.add(0, rawMessage("msg-normal", "cid-own-group", "李四", "sender-2",
                 "普通聊天消息", now + 100L));
+        JSONObject robotSelfMsg = rawMessage("msg-robot-echo", "cid-own-group", "广播员", "bot-id",
+                "> 张三: @广播员 hello\n@user-1 你好! 请说口令:", now + 150L);
+        robotSelfMsg.put("sendType", "robot");
+        robotSelfMsg.put("senderType", "robot");
+        cli.conversationMessages.add(0, robotSelfMsg);
         cli.conversationMessages.add(0, rawMessage("msg-bot", "cid-own-group", "王五", "sender-3",
                 "@广播员 hello", now + 200L));
 
@@ -166,9 +171,13 @@ public class PersonalAssistantHandlerTest {
         String passcodePrefix = TEST_WEBHOOK_URL + "|" + TEST_WEBHOOK_SECRET + "|[user-3]|> 王五: @广播员 天王盖地虎\n@user-3 ";
         assertTrue(passcodeReply.startsWith(passcodePrefix));
         String passcodeBody = passcodeReply.substring(passcodePrefix.length());
-        assertTrue("口令正确 请继续".equals(passcodeBody) || "口令错误! 滚".equals(passcodeBody));
+        assertTrue("unexpected passcodeBody: [" + passcodeBody + "]",
+                "口令正确 请继续".equals(passcodeBody)
+                        || "口令错误 滚!(开个玩笑 其实没有口令)".equals(passcodeBody));
 
-        // 再次轮询同一批消息不再重复触发
+        // 再次轮询同一批消息不再重复触发，且早于记录时间 - 1 秒的历史消息不会触发
+        cli.conversationMessages.add(rawMessage("msg-too-old", "cid-own-group", "张三", "sender-1",
+                "@广播员 hello", now - 2_000L));
         service.pollPersonalAssistantMessages(ConsoleIOProxy.getInstance());
         assertEquals(2, webhookClient.replies.size());
     }
